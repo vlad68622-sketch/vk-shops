@@ -137,81 +137,145 @@
         </div>
       </section>
 
-      <!-- 5. СТАТИСТИКА ШОПСОВ -->
+      <!-- 5. СТАТИСТИКА ШОПСОВ (1-в-1 с прошлым дашбордом + сортировка) -->
       <section id="sec-stats" class="tab-sec" hidden>
-        <div class="sec-bar">
-          <div>
-            <h2 style="margin:0">Статистика шопсов</h2>
-            <div class="muted" id="stats-updated">Загрузка…</div>
+        <div class="ss-head">
+          <div class="row-between">
+            <div class="ss-eyebrow">VK AdBlogger · Дача, Рита, Тамара, Советы, Кухня</div>
+            <button id="stats-refresh-btn" class="btn btn-ghost btn-sm">Обновить цифры</button>
           </div>
-          <button id="stats-refresh-btn" class="btn btn-ghost btn-sm">Обновить цифры</button>
+          <h2 class="ss-title">Статистика шопсов</h2>
+          <p class="ss-lead" id="stats-lead">Загрузка сводки…</p>
+          <p class="ss-updated"><span class="dot-live"></span><span id="stats-updated">Загрузка…</span></p>
         </div>
 
-        <div class="kpi-grid" id="stats-kpis"></div>
+        <div class="ss-kpis" id="stats-kpis"></div>
+        <p class="muted" style="margin:-6px 0 0">Просмотры берутся прямо из ВК при каждом обновлении. Если вкладка ВК в Comet была закрыта, у шопса стоит прочерк.</p>
+
+        <div class="ss-sec">
+          <div class="ss-sec-head">
+            <h3 style="margin:0">Залетели</h3>
+            <p class="muted">Шопсы с <b>30</b> кликами и больше. Справа от фото хук поста, внизу — график кликов этого шопса по срезам.</p>
+          </div>
+          <div id="stats-hits" class="ss-hits"></div>
+        </div>
+
+        <div class="card">
+          <div class="row-between">
+            <div>
+              <h3 style="margin:0">Клики по срезам</h3>
+              <div class="muted" id="trend-sub">Сумма по всем шопсам на каждой выгрузке, время московское.</div>
+            </div>
+            <div class="chips">
+              <button class="chip active" data-metric="clicks">Клики</button>
+              <button class="chip" data-metric="orders">Заказы</button>
+              <button class="chip" data-metric="views">Просмотры</button>
+            </div>
+          </div>
+          <div id="stats-chart" class="chart-box" style="position:relative"></div>
+        </div>
 
         <div class="grid-2">
           <div class="card">
-            <div class="row-between">
-              <div>
-                <h3 style="margin:0">Динамика по срезам</h3>
-                <div class="muted" id="trend-sub">Последние срезы</div>
-              </div>
-              <div class="chips">
-                <button class="chip active" data-metric="orders">Заказы</button>
-                <button class="chip" data-metric="clicks">Клики</button>
-                <button class="chip" data-metric="views">Просмотры</button>
-              </div>
-            </div>
-            <div id="stats-chart" class="chart-box"></div>
+            <h3 style="margin:0 0 2px">Рост за сутки</h3>
+            <div class="muted" style="margin-bottom:12px">Сколько кликов прибавил каждый шопс за последние ~24 ч.</div>
+            <div id="stats-growth" class="stack"></div>
           </div>
 
           <div class="card">
-            <h3 style="margin:0 0 10px">Группы по заработку (получено + прогноз)</h3>
+            <h3 style="margin:0 0 2px">Группы</h3>
+            <div class="muted" style="margin-bottom:12px">Клики, заказы и заработок опубликованных шопсов группы.</div>
             <div id="stats-groups" class="stack"></div>
           </div>
         </div>
 
         <div class="card">
-          <h3 style="margin:0 0 10px">Очередь и модерация</h3>
-          <div id="stats-queue" class="queue-grid"></div>
+          <h3 style="margin:0 0 2px">Залетели, теплятся, тишина</h3>
+          <div class="muted" style="margin-bottom:12px">Залетели: от 30 кликов. Теплятся: от 5 до 29. Тишина: меньше 5.</div>
+          <div id="stats-spread" class="stack"></div>
         </div>
 
         <div class="card">
-          <div class="sec-bar">
-            <div class="chips" id="stats-filters">
-              <button class="chip active" data-sf="all">Все</button>
-              <button class="chip" data-sf="orders">С заказами</button>
-              <button class="chip" data-sf="hit">Залетели (≥30 кл.)</button>
-              <button class="chip" data-sf="warm">Теплятся (5–29)</button>
-            </div>
-            <div class="row-gap">
-              <select id="stats-group-sel" class="input-sm">
-                <option value="all">Все группы</option>
-                <option>Рита</option><option>Тамара</option><option>Дача</option><option>Советы</option><option>Кухня</option>
-              </select>
+          <div class="ss-sec-head" style="margin-bottom:10px">
+            <div class="row-between">
+              <div>
+                <h3 style="margin:0">Все шопсы</h3>
+                <div class="muted" id="stats-table-sub">Название ведёт на пост в ВК. Клик по заголовку или кнопкам ниже меняет сортировку (↓ от большего / ↑ от меньшего).</div>
+              </div>
               <input id="stats-search" class="input-sm" type="search" placeholder="Поиск товара или №…" />
             </div>
           </div>
+
+          <!-- Фильтр групп 1-в-1 -->
+          <div class="chips" id="stats-group-chips" style="margin-bottom:8px">
+            <button class="chip active" data-sg="all">Все группы</button>
+            <button class="chip" data-sg="Дача">Дача</button>
+            <button class="chip" data-sg="Рита">Рита</button>
+            <button class="chip" data-sg="Тамара">Тамара</button>
+            <button class="chip" data-sg="Советы">Советы</button>
+            <button class="chip" data-sg="Кухня">Кухня</button>
+          </div>
+
+          <!-- Фильтр категории и формата + быстрая сортировка -->
+          <div class="sec-bar" style="margin-bottom:10px">
+            <div class="chips" id="stats-filters">
+              <button class="chip active" data-sf="all">Все</button>
+              <button class="chip" data-sf="orders">С заказами</button>
+              <button class="chip" data-sf="hit">Залетели (≥30)</button>
+              <button class="chip" data-sf="warm">Теплятся (5–29)</button>
+              <button class="chip" data-sf="post">Только посты</button>
+              <button class="chip" data-sf="clip">Только клипы</button>
+            </div>
+          </div>
+
+          <div class="sort-bar" id="stats-sort-chips">
+            <span class="muted">Сортировать:</span>
+            <button class="chip active" data-sort="clicks">Клики ↓</button>
+            <button class="chip" data-sort="views">Просмотры</button>
+            <button class="chip" data-sort="day">За сутки</button>
+            <button class="chip" data-sort="orders">Заказы</button>
+            <button class="chip" data-sort="forecast">Прогноз ₽</button>
+            <button class="chip" data-sort="earned">Получено ₽</button>
+            <button class="chip" data-sort="published">Дата выхода</button>
+          </div>
+
           <div class="table-wrap">
             <table class="tbl">
               <thead>
                 <tr>
                   <th>Фото</th>
-                  <th>Товар</th>
-                  <th>Группа</th>
-                  <th>Формат</th>
-                  <th class="r">Просм.</th>
-                  <th class="r">Клики</th>
-                  <th class="r">За сутки</th>
-                  <th class="r">Заказы</th>
-                  <th class="r">Прогноз</th>
-                  <th class="r">Получено</th>
+                  <th class="sortable" data-sort="product">Шопс</th>
+                  <th class="sortable" data-sort="published">Вышел</th>
+                  <th class="r sortable" data-sort="views">Просмотры</th>
+                  <th class="r sortable" data-sort="clicks">Клики ↓</th>
+                  <th class="r sortable" data-sort="day">За сутки</th>
+                  <th class="r sortable" data-sort="orders">Заказы</th>
+                  <th class="r sortable" data-sort="forecast">Прогноз, ₽</th>
+                  <th class="r sortable" data-sort="earned">Получено, ₽</th>
                 </tr>
               </thead>
               <tbody id="stats-tbody"></tbody>
             </table>
           </div>
         </div>
+
+        <div class="card">
+          <h3 style="margin:0 0 2px">Ещё не вышли</h3>
+          <div class="muted" style="margin-bottom:10px">Заявки на модерации, в плане и на доработке.</div>
+          <div id="stats-queue" class="stack"></div>
+        </div>
+
+        <details class="card ss-details">
+          <summary style="cursor:pointer;font-weight:500">Как считаются цифры</summary>
+          <ul class="muted" style="margin:8px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:4px">
+            <li>Просмотры: сколько раз пост или клип показали в ВК, по данным самого ВК. Клики на 100 просмотров: клики / просмотры по шопсам, где просмотры известны.</li>
+            <li>Клик: переход из шопса на Озон, по данным кабинета AdBlogger.</li>
+            <li>Заказ: покупка на Озоне после клика. Деньги приходят после выкупа, когда покупатель забрал товар.</li>
+            <li>Прогноз дохода: сколько кабинет обещает за заказы, которые ещё не выкуплены. После налога: минус 8% АУСН.</li>
+            <li>«За сутки»: клики сейчас минус клики на срезе, снятом не меньше 20 часов назад.</li>
+            <li>Заказы по шопсу засчитываются 30 дней после публикации, срок виден на карточке.</li>
+          </ul>
+        </details>
       </section>
 
       <!-- 6. ДОСТУП И КЛИКИ (только Админ) -->

@@ -25,7 +25,9 @@
     statsFilter: "all",
     statsGroup: "all",
     statsSearch: "",
-    statsMetric: "orders",
+    statsMetric: "clicks",
+    statsSortBy: "clicks",
+    statsSortDir: "desc",
     rtChannel: null,
   };
 
@@ -562,7 +564,23 @@
     if (error) toast(error.message); else { $("talk-input").value = ""; toast("Сообщение отправлено"); }
   };
 
-  // ==================== 5. СТАТИСТИКА ШОПСОВ ====================
+  // ==================== 5. СТАТИСТИКА ШОПСОВ (1-в-1 + сортировка) ====================
+  const plural = (n, f) => {
+    const a = Math.abs(n) % 100, b = a % 10;
+    if (a > 10 && a < 20) return f[2];
+    if (b > 1 && b < 5) return f[1];
+    if (b === 1) return f[0];
+    return f[2];
+  };
+  const W_CLICK = ["клик", "клика", "кликов"];
+  const W_ORDER = ["заказ", "заказа", "заказов"];
+  const W_SHOP = ["шопс", "шопса", "шопсов"];
+  const W_DAY = ["день", "дня", "дней"];
+  const W_VIEW = ["просмотр", "просмотра", "просмотров"];
+  const fmtDayShort = iso => iso ? new Date(iso).toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "short" }) : "—";
+  const fmtWhenShort = iso => iso ? new Date(iso).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
+  const signed = v => (v > 0 ? "+" : "") + fmt(v);
+
   $("stats-refresh-btn").onclick = loadAll;
   document.querySelectorAll("[data-metric]").forEach(b => {
     b.onclick = () => {
@@ -571,152 +589,389 @@
       drawTrend();
     };
   });
+  $("stats-group-chips").onclick = e => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    S.statsGroup = c.dataset.sg;
+    $("stats-group-chips").querySelectorAll(".chip").forEach(x => x.classList.toggle("active", x === c));
+    renderStatsTable();
+  };
   $("stats-filters").onclick = e => {
     const c = e.target.closest(".chip"); if (!c) return;
     S.statsFilter = c.dataset.sf;
     $("stats-filters").querySelectorAll(".chip").forEach(x => x.classList.toggle("active", x === c));
     renderStatsTable();
   };
-  $("stats-group-sel").onchange = e => { S.statsGroup = e.target.value; renderStatsTable(); };
   $("stats-search").oninput = e => { S.statsSearch = e.target.value.trim().toLowerCase(); renderStatsTable(); };
+
+  const SORT_LABELS = {
+    clicks: "Клики", views: "Просмотры", day: "За сутки", orders: "Заказы",
+    forecast: "Прогноз ₽", earned: "Получено ₽", published: "Дата выхода", product: "Шопс",
+  };
+  const TH_LABELS = {
+    product: "Шопс", published: "Вышел", views: "Просмотры", clicks: "Клики",
+    day: "За сутки", orders: "Заказы", forecast: "Прогноз, ₽", earned: "Получено, ₽",
+  };
+
+  function setStatsSort(field) {
+    if (S.statsSortBy === field) S.statsSortDir = S.statsSortDir === "desc" ? "asc" : "desc";
+    else { S.statsSortBy = field; S.statsSortDir = "desc"; }
+    updateSortUI();
+    renderStatsTable();
+  }
+
+  function updateSortUI() {
+    const arrow = S.statsSortDir === "desc" ? " ↓" : " ↑";
+    $("stats-sort-chips").querySelectorAll("button[data-sort]").forEach(b => {
+      const f = b.dataset.sort;
+      const active = f === S.statsSortBy;
+      b.classList.toggle("active", active);
+      b.textContent = SORT_LABELS[f] + (active ? arrow : "");
+    });
+    document.querySelectorAll("#sec-stats thead th[data-sort]").forEach(th => {
+      const f = th.dataset.sort;
+      const active = f === S.statsSortBy;
+      th.classList.toggle("sort-active", active);
+      th.textContent = TH_LABELS[f] + (active ? arrow : "");
+    });
+  }
+
+  $("stats-sort-chips").onclick = e => {
+    const b = e.target.closest("button[data-sort]");
+    if (b) setStatsSort(b.dataset.sort);
+  };
+  document.querySelector("#sec-stats thead").onclick = e => {
+    const th = e.target.closest("th[data-sort]");
+    if (th) setStatsSort(th.dataset.sort);
+  };
+
+  function computeDayGrowth() {
+    const last = S.statsSnaps.at(-1);
+    const dayAgo = last ? [...S.statsSnaps].reverse().find(s => new Date(last.at) - new Date(s.at) >= 20 * 36e5) || S.statsSnaps[0] : null;
+    const was = new Map((dayAgo?.rows || []).map(r => [String(r.n), Number(r.clicks) || 0]));
+    const pub = S.statsShops.filter(r => r.status === "Опубликован" || r.status === "Завершён");
+    const list = pub.map(r => ({
+      n: String(r.n), product: r.product, group: r.group_name,
+      clicks: Number(r.clicks) || 0, d: (Number(r.clicks) || 0) - (was.get(String(r.n)) ?? 0),
+    })).sort((a, b) => b.d - a.d || b.clicks - a.clicks);
+    const map = new Map(list.map(x => [x.n, x.d]));
+    return { last, dayAgo, list, map };
+  }
 
   function renderStats() {
     const pub = S.statsShops.filter(r => r.status === "Опубликован" || r.status === "Завершён");
-    const last = S.statsSnaps.at(-1);
-    const prev = S.statsSnaps.length > 1 ? S.statsSnaps.at(-2) : null;
-    const dayAgo = last ? [...S.statsSnaps].reverse().find(s => new Date(last.at) - new Date(s.at) >= 20 * 36e5) || S.statsSnaps[0] : null;
+    const { last, dayAgo, list: growthList, map: growthMap } = computeDayGrowth();
 
-    $("stats-updated").textContent = last ? `Последний срез #${S.statsSnaps.length}: ${fmtDt(last.at)}` : "Нет срезов";
-
-    const clicks = pub.reduce((a, r) => a + r.clicks, 0);
-    const views = pub.reduce((a, r) => a + (r.views || 0), 0);
-    const orders = pub.reduce((a, r) => a + r.orders, 0);
-    const bought = pub.reduce((a, r) => a + r.bought, 0);
-    const forecast = pub.reduce((a, r) => a + r.forecast, 0);
-    const earned = pub.reduce((a, r) => a + r.earned, 0);
+    const clicks = pub.reduce((a, r) => a + (Number(r.clicks) || 0), 0);
+    const clicksD24 = growthList.reduce((a, g) => a + g.d, 0);
+    const views = pub.reduce((a, r) => a + (r.views == null ? 0 : Number(r.views) || 0), 0);
+    const withViews = pub.filter(r => r.views != null && Number(r.views) > 0);
+    const vSum = withViews.reduce((a, r) => a + Number(r.views), 0);
+    const cSum = withViews.reduce((a, r) => a + (Number(r.clicks) || 0), 0);
+    const ctr = vSum ? (cSum / vSum * 100).toFixed(1).replace(".", ",") : "—";
+    const orders = pub.reduce((a, r) => a + (Number(r.orders) || 0), 0);
+    const bought = pub.reduce((a, r) => a + (Number(r.bought) || 0), 0);
+    const forecast = pub.reduce((a, r) => a + (Number(r.forecast) || 0), 0);
+    const earned = pub.reduce((a, r) => a + (Number(r.earned) || 0), 0);
     const totalMoney = forecast + earned;
-    const dClicksDay = dayAgo ? clicks - dayAgo.total_clicks : 0;
-    const dOrdersDay = dayAgo ? orders - dayAgo.total_orders : 0;
-    const dClicksPrev = prev ? clicks - prev.total_clicks : 0;
+    const withClicks = pub.filter(r => (Number(r.clicks) || 0) > 0).length;
 
+    // Живая вводная строка как на прошлом дашборде
+    const topGrow = growthList.find(x => x.d > 0);
+    $("stats-lead").innerHTML = `С ${esc(fmtWhenShort(dayAgo?.at))} прибавилось кликов: <b class="ss-up">${esc(signed(clicksD24))}</b>. ` +
+      (topGrow
+        ? `Быстрее всех растёт <b>${esc(topGrow.product)}</b> (${esc(topGrow.group)}): <b class="ss-up">${esc(signed(topGrow.d))}</b>.`
+        : `Новых кликов за это время нет.`);
+    $("stats-updated").textContent = last
+      ? `Обновлено ${fmtWhenShort(last.at)} МСК (срез #${S.statsSnaps.length}). Обновление каждые 4 часа.`
+      : "Нет срезов";
+
+    // 5 KPI 1-в-1
     $("stats-kpis").innerHTML = `
-      <div class="kpi">
-        <span class="muted">Общий потенциал (факт + прогноз)</span>
-        <span class="kpi-val">${fmt(totalMoney)} ₽</span>
-        <span class="muted">после 8% АУСН ≈ <b style="color:var(--ok)">${fmt(Math.round(totalMoney * 0.92))} ₽</b></span>
+      <div class="ss-kpi">
+        <span class="ss-kpi-label">Клики</span>
+        <span class="ss-kpi-value">${fmt(clicks)}</span>
+        <span class="ss-kpi-sub"><span class="ss-up">${signed(clicksD24)}</span> за сутки</span>
       </div>
-      <div class="kpi">
-        <span class="muted">Прогноз / Получено</span>
-        <span class="kpi-val">${fmt(forecast)} ₽</span>
-        <span class="muted">выкуплено: <b>${fmt(earned)} ₽</b> (${bought} шт.)</span>
+      <div class="ss-kpi">
+        <span class="ss-kpi-label">Просмотры</span>
+        <span class="ss-kpi-value">${fmt(views)}</span>
+        <span class="ss-kpi-sub">кликов на 100 просмотров: ${ctr}</span>
       </div>
-      <div class="kpi">
-        <span class="muted">Заказы</span>
-        <span class="kpi-val">${fmt(orders)}</span>
-        <span class="muted" style="color:var(--ok)">+${fmt(dOrdersDay)} за сутки · CTR клик→зак. ${clicks ? ((orders / clicks) * 100).toFixed(2) : 0}%</span>
+      <div class="ss-kpi">
+        <span class="ss-kpi-label">Заказы</span>
+        <span class="ss-kpi-value">${fmt(orders)}</span>
+        <span class="ss-kpi-sub">выкуплено ${fmt(bought)}</span>
       </div>
-      <div class="kpi">
-        <span class="muted">Клики и просмотры ВК</span>
-        <span class="kpi-val">${fmt(clicks)}</span>
-        <span class="muted">+${fmt(dClicksPrev)} с прошлого · +${fmt(dClicksDay)}/сут · ${fmt(views)} просм.</span>
+      <div class="ss-kpi">
+        <span class="ss-kpi-label">Прогноз дохода</span>
+        <span class="ss-kpi-value">${fmt(forecast)} ₽</span>
+        <span class="ss-kpi-sub">после 8% ≈ ${fmt(Math.round(forecast * 0.92))} ₽ · получено ${fmt(earned)} ₽ · всего ${fmt(totalMoney)} ₽ (чист. ${fmt(Math.round(totalMoney * 0.92))} ₽)</span>
+      </div>
+      <div class="ss-kpi">
+        <span class="ss-kpi-label">Шопсов в ленте</span>
+        <span class="ss-kpi-value">${fmt(pub.length)}</span>
+        <span class="ss-kpi-sub">с кликами ${fmt(withClicks)}</span>
       </div>
     `;
 
+    // Карточки «Залетели» (≥30 кликов) со спарклайнами из истории срезов
+    const histByShop = new Map();
+    for (const s of S.statsSnaps) {
+      for (const r of (s.rows || [])) {
+        const k = String(r.n);
+        if (!histByShop.has(k)) histByShop.set(k, []);
+        histByShop.get(k).push({ at: s.at, c: Number(r.clicks) || 0 });
+      }
+    }
+
+    const hits = pub.filter(r => (Number(r.clicks) || 0) >= 30).sort((a, b) => b.clicks - a.clicks);
+    const hitsEl = $("stats-hits");
+    hitsEl.innerHTML = hits.map((r, i) => {
+      const d = growthMap.get(String(r.n)) || 0;
+      const pts = histByShop.get(String(r.n)) || [];
+      let sparkHtml = "";
+      if (pts.length > 1) {
+        const minC = Math.min(...pts.map(p => p.c));
+        const maxC = Math.max(...pts.map(p => p.c), minC + 1);
+        const sx = k => (4 + (k / (pts.length - 1)) * 292).toFixed(1);
+        const sy = v => (38 - ((v - minC) / (maxC - minC)) * 32).toFixed(1);
+        const lp = pts.map((p, k) => `${k === 0 ? "M" : "L"}${sx(k)},${sy(p.c)}`).join(" ");
+        const ap = `${lp} L${sx(pts.length - 1)},42 L${sx(0)},42 Z`;
+        sparkHtml = `
+          <div class="ss-spark" data-spark="${esc(r.n)}">
+            <svg viewBox="0 0 300 42" preserveAspectRatio="none">
+              <path d="${ap}" fill="var(--primary)" opacity="0.13" />
+              <path d="${lp}" fill="none" stroke="var(--primary)" stroke-width="2" vector-effect="non-scaling-stroke" />
+            </svg>
+            <div class="ss-tip" hidden></div>
+          </div>`;
+      }
+      const viewPart = r.views != null
+        ? `${fmt(r.views)} ${plural(r.views, W_VIEW)}${r.views > 0 ? ` (${(r.clicks / r.views * 100).toFixed(1).replace(".", ",")} на 100)` : ""} · `
+        : "";
+      const daysPart = r.days_left != null ? ` · ещё ${r.days_left} ${plural(r.days_left, W_DAY)}` : "";
+      const moneyPart = (r.forecast || r.earned) ? ` · ${fmt(r.forecast + r.earned)} ₽` : "";
+      return `
+        <article class="ss-hit">
+          ${r.pic_url ? `<img class="ss-hit-img" src="${esc(r.pic_url)}" data-zoom="1" loading="lazy" alt="" />` : `<div class="ss-hit-img"></div>`}
+          <div class="ss-hit-body">
+            <div class="ss-hit-top">
+              <span>№${i + 1}</span>
+              <span class="pill pill-mute">${esc(r.group_name)}</span>
+              <span>${esc(r.format)} · ${esc(fmtDayShort(r.published))}</span>
+            </div>
+            <div class="ss-hit-name">${r.url ? `<a href="${esc(r.url)}" target="_blank">${esc(r.product)}</a>` : esc(r.product)}</div>
+            ${r.hook ? `<p class="ss-hit-hook">«${esc(r.hook)}»</p>` : ""}
+            <div class="ss-hit-nums">
+              <span class="ss-hit-clicks">${fmt(r.clicks)}</span>
+              <span class="muted">${plural(r.clicks, W_CLICK)}</span>
+              ${d > 0 ? `<span class="pill pill-ok">${signed(d)}</span>` : ""}
+            </div>
+            <div class="ss-hit-meta">${viewPart}${fmt(r.orders)} ${plural(r.orders, W_ORDER)}${moneyPart}${daysPart}</div>
+          </div>
+          ${sparkHtml}
+        </article>`;
+    }).join("") || `<div class="card muted">Пока нет шопсов с 30+ кликами</div>`;
+
+    // Наведение на мини-графики карточек «Залетели»
+    hitsEl.querySelectorAll(".ss-spark").forEach(sp => {
+      const pts = histByShop.get(sp.dataset.spark) || [];
+      const tip = sp.querySelector(".ss-tip");
+      if (!pts.length || !tip) return;
+      sp.onpointermove = ev => {
+        const b = sp.getBoundingClientRect();
+        const k = Math.max(0, Math.min(pts.length - 1, Math.round(((ev.clientX - b.left) / b.width) * (pts.length - 1))));
+        const pt = pts[k];
+        tip.textContent = `${fmtWhenShort(pt.at)}: ${fmt(pt.c)} ${plural(pt.c, W_CLICK)}`;
+        tip.hidden = false;
+        tip.style.left = Math.max(0, Math.min(ev.clientX - b.left - tip.offsetWidth / 2, b.width - tip.offsetWidth)) + "px";
+        tip.style.top = "-32px";
+      };
+      sp.onpointerleave = () => { tip.hidden = true; };
+    });
+
+    // Главный график
     drawTrend();
+
+    // Рост за сутки (топ-8)
+    const growing = growthList.filter(x => x.d > 0).slice(0, 8);
+    const maxG = Math.max(1, ...growing.map(x => x.d));
+    $("stats-growth").innerHTML = growing.map(x => `
+      <div class="bar-row">
+        <div class="row-between" style="font-size:12.5px">
+          <span><b>${esc(x.product)}</b> <span class="muted">· ${esc(x.group)}</span></span>
+          <span class="ss-up">${signed(x.d)}</span>
+        </div>
+        <div class="bar-track"><div class="bar-fill" style="width:${Math.max(3, Math.round((x.d / maxG) * 100))}%"></div></div>
+      </div>
+    `).join("") || `<div class="muted">За последние сутки новых кликов нет.</div>`;
 
     // Группы
     const gm = {};
     for (const r of pub) {
-      const g = gm[r.group_name] || (gm[r.group_name] = { g: r.group_name, cnt: 0, hits: 0, orders: 0, fc: 0, ea: 0 });
-      g.cnt++; if (r.clicks >= 30) g.hits++; g.orders += r.orders; g.fc += r.forecast; g.ea += r.earned;
+      const g = gm[r.group_name] || (gm[r.group_name] = { g: r.group_name, cnt: 0, clicks: 0, orders: 0, fc: 0, ea: 0 });
+      g.cnt++; g.clicks += Number(r.clicks) || 0; g.orders += Number(r.orders) || 0; g.fc += Number(r.forecast) || 0; g.ea += Number(r.earned) || 0;
     }
-    const gArr = Object.values(gm).sort((a, b) => (b.fc + b.ea) - (a.fc + a.ea));
-    const maxM = Math.max(1, ...gArr.map(x => x.fc + x.ea));
+    const gArr = Object.values(gm).sort((a, b) => b.clicks - a.clicks);
+    const maxC = Math.max(1, ...gArr.map(x => x.clicks));
     $("stats-groups").innerHTML = gArr.map(x => `
       <div class="bar-row">
-        <div class="row-between">
-          <span><b>${esc(x.g)}</b> <span class="muted">(${x.cnt} шт · ${x.hits} залёт · ${x.orders} зак.)</span></span>
-          <span><b>${fmt(x.fc + x.ea)} ₽</b> <span class="muted">(${fmt(x.ea)} вык.)</span></span>
+        <div class="row-between" style="font-size:12.5px">
+          <span><b>${esc(x.g)}</b> <span class="muted">· ${x.cnt} ${plural(x.cnt, W_SHOP)}${x.orders ? ` · ${x.orders} ${plural(x.orders, W_ORDER)}` : ""} · ${fmt(x.fc + x.ea)} ₽</span></span>
+          <span><b>${fmt(x.clicks)}</b> <span class="muted">${plural(x.clicks, W_CLICK)}</span></span>
         </div>
-        <div class="bar-track"><div class="bar-fill" style="width:${Math.max(3, Math.round(((x.fc + x.ea) / maxM) * 100))}%"></div></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${Math.max(3, Math.round((x.clicks / maxC) * 100))}%;background:#0ea5e9"></div></div>
       </div>
     `).join("");
 
-    // Очередь
-    const q = S.statsShops.filter(r => r.status !== "Опубликован" && r.status !== "Завершён");
-    $("stats-queue").innerHTML = q.map(r => `
-      <div class="q-item">
-        <div class="row-between"><b>${esc(r.group_name)} · ${esc(r.format)}</b><span class="pill ${r.status === "AOInRework" || r.status === "Отказ" ? "pill-bad" : r.status === "Запланирован" ? "pill-ok" : "pill-warn"}">${esc(r.status)}</span></div>
-        <div style="margin-top:4px">${esc(r.product)}</div>
-        <div class="muted">№${esc(r.n)} · ${r.price} ₽ · ${r.rate}%</div>
+    // Распределение: Залетели / Теплятся / Тишина
+    const cHit = pub.filter(r => r.clicks >= 30).length;
+    const cWarm = pub.filter(r => r.clicks >= 5 && r.clicks < 30).length;
+    const cSilent = pub.filter(r => r.clicks < 5).length;
+    const tot = Math.max(1, pub.length);
+    const spItems = [
+      { label: "Залетели", cnt: cHit, color: "var(--primary)" },
+      { label: "Теплятся", cnt: cWarm, color: "#0ea5e9" },
+      { label: "Тишина", cnt: cSilent, color: "var(--border)" },
+    ];
+    $("stats-spread").innerHTML = `
+      <div class="ss-stack-bar">
+        ${spItems.filter(x => x.cnt > 0).map(x => `<div class="ss-stack-seg" style="flex:${x.cnt};background:${x.color}" title="${x.label}: ${x.cnt} (${Math.round(x.cnt / tot * 100)}%)"></div>`).join("")}
       </div>
-    `).join("") || `<div class="muted">Очередь пуста</div>`;
+      <div class="ss-legend">
+        ${spItems.map(x => `<span class="ss-legend-i"><i style="background:${x.color}"></i>${x.label} <b>${x.cnt}</b> <span class="muted">(${Math.round(x.cnt / tot * 100)}%)</span></span>`).join("")}
+      </div>
+    `;
 
+    // Очередь (Ещё не вышли) 1-в-1
+    const q = S.statsShops.filter(r => r.status !== "Опубликован" && r.status !== "Завершён");
+    $("stats-queue").innerHTML = q.map(r => {
+      const cls = /Отказ|Rework/i.test(r.status) ? "pill-bad" : /модерац/i.test(r.status) ? "pill-warn" : /Запланир|Одобрен/i.test(r.status) ? "pill-ok" : "pill-mute";
+      const pubTime = /Запланир/i.test(r.status) && r.published ? ` · выйдет ${fmtWhenShort(r.published)} МСК` : "";
+      return `
+        <div class="ss-q-row">
+          <span class="pill ${cls}">${esc(r.status)}</span>
+          <b>${esc(r.product)}</b>
+          <span class="muted">${esc(r.group_name)} · ${esc(r.format.toLowerCase())} · №${esc(r.n)}${pubTime}</span>
+        </div>`;
+    }).join("") || `<div class="muted">Все заявки уже вышли.</div>`;
+
+    updateSortUI();
     renderStatsTable();
   }
 
   function drawTrend() {
-    const pts = S.statsSnaps.slice(-30);
-    if (pts.length < 2) { $("stats-chart").innerHTML = `<div class="muted">Недостаточно срезов</div>`; return; }
+    const pts = S.statsSnaps;
+    const host = $("stats-chart");
+    if (pts.length < 2) { host.innerHTML = `<div class="muted">Недостаточно срезов</div>`; return; }
     const key = S.statsMetric === "orders" ? "total_orders" : S.statsMetric === "clicks" ? "total_clicks" : "total_views";
+    const unitW = S.statsMetric === "orders" ? W_ORDER : S.statsMetric === "clicks" ? W_CLICK : W_VIEW;
     const vals = pts.map(p => Number(p[key] || 0));
-    const minV = Math.min(...vals), maxV = Math.max(...vals), span = Math.max(1, maxV - minV);
-    const W = 520, H = 190, pL = 52, pR = 16, pT = 16, pB = 26;
+    const minV = 0;
+    const maxV = Math.max(1, Math.max(...vals) * 1.1);
+    const W = 760, H = 220, pL = 56, pR = 20, pT = 26, pB = 28;
     const x = i => pL + (i / (pts.length - 1)) * (W - pL - pR);
-    const y = v => pT + (1 - (v - minV) / span) * (H - pT - pB);
+    const y = v => pT + (1 - (v - minV) / (maxV - minV)) * (H - pT - pB);
     const path = pts.map((p, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(vals[i]).toFixed(1)}`).join(" ");
     const area = `${path} L${x(pts.length - 1).toFixed(1)},${H - pB} L${x(0).toFixed(1)},${H - pB} Z`;
-    const dLab = iso => new Date(iso).toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit" });
-    const ticks = [minV, Math.round((minV + maxV) / 2), maxV];
-    $("trend-sub").textContent = `Прирост за период: +${fmt(vals.at(-1) - vals[0])}`;
-    $("stats-chart").innerHTML = `
-      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">
+    const ticks = [0, Math.round(maxV * 0.33), Math.round(maxV * 0.66), Math.round(maxV)];
+    const xMarks = [0, Math.floor(pts.length / 3), Math.floor(pts.length * 2 / 3), pts.length - 1];
+
+    $("trend-sub").textContent = `Все ${pts.length} срезов · сейчас ${fmt(vals.at(-1))} ${plural(vals.at(-1), unitW)}`;
+    host.innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
         ${ticks.map(t => `
           <line x1="${pL}" y1="${y(t).toFixed(1)}" x2="${W - pR}" y2="${y(t).toFixed(1)}" stroke="var(--border)" stroke-dasharray="3 3" />
-          <text x="${pL - 6}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="12">${t >= 10000 ? Math.round(t / 1000) + "к" : fmt(t)}</text>
+          <text x="${pL - 8}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="12">${t >= 10000 ? Math.round(t / 1000) + "к" : fmt(t)}</text>
         `).join("")}
-        <path d="${area}" fill="var(--primary)" opacity="0.14" />
-        <path d="${path}" fill="none" stroke="var(--primary)" stroke-width="2.5" />
-        <circle cx="${x(pts.length - 1).toFixed(1)}" cy="${y(vals.at(-1)).toFixed(1)}" r="4.5" fill="var(--primary)" />
-        <text x="${x(0)}" y="${H - 6}" fill="var(--muted)" font-size="12">${dLab(pts[0].at)}</text>
-        <text x="${x(pts.length - 1)}" y="${H - 6}" text-anchor="end" fill="var(--muted)" font-size="12">${dLab(pts.at(-1).at)}</text>
-      </svg>`;
+        <path d="${area}" fill="var(--primary)" opacity="0.16" />
+        <path d="${path}" fill="none" stroke="var(--primary)" stroke-width="2.4" stroke-linejoin="round" />
+        <circle cx="${x(pts.length - 1).toFixed(1)}" cy="${y(vals.at(-1)).toFixed(1)}" r="5" fill="var(--primary)" />
+        <text x="${x(pts.length - 1).toFixed(1)}" y="${(y(vals.at(-1)) - 10).toFixed(1)}" text-anchor="end" fill="var(--fg)" font-size="13" font-weight="600">${fmt(vals.at(-1))}</text>
+        ${xMarks.map((idx, j) => `
+          <text x="${x(idx).toFixed(1)}" y="${H - 7}" text-anchor="${j === 0 ? "start" : j === xMarks.length - 1 ? "end" : "middle"}" fill="var(--muted)" font-size="12">${fmtDayShort(pts[idx].at)}</text>
+        `).join("")}
+        <circle id="trend-hover" r="6" fill="none" stroke="var(--fg)" stroke-width="1.5" opacity="0" />
+      </svg>
+      <div class="ss-tip" id="trend-tip" hidden></div>`;
+
+    const svg = host.querySelector("svg");
+    const tip = $("trend-tip");
+    const hov = $("trend-hover");
+    svg.onpointermove = ev => {
+      const b = svg.getBoundingClientRect();
+      const relX = ((ev.clientX - b.left) / b.width) * W;
+      const frac = Math.max(0, Math.min(1, (relX - pL) / (W - pL - pR)));
+      const idx = Math.round(frac * (pts.length - 1));
+      const p = pts[idx];
+      hov.setAttribute("cx", x(idx).toFixed(1));
+      hov.setAttribute("cy", y(vals[idx]).toFixed(1));
+      hov.setAttribute("opacity", "1");
+      tip.innerHTML = `<b>${fmtWhenShort(p.at)} МСК</b><br>${fmt(p.total_clicks)} кл. · ${fmt(p.total_orders)} зак. · ${fmt(p.total_views)} просм.`;
+      tip.hidden = false;
+      tip.style.left = Math.max(0, Math.min(ev.clientX - b.left - tip.offsetWidth / 2, b.width - tip.offsetWidth)) + "px";
+      tip.style.top = "8px";
+    };
+    svg.onpointerleave = () => { hov.setAttribute("opacity", "0"); tip.hidden = true; };
   }
 
   function renderStatsTable() {
-    const last = S.statsSnaps.at(-1);
-    const dayAgo = last ? [...S.statsSnaps].reverse().find(s => new Date(last.at) - new Date(s.at) >= 20 * 36e5) || S.statsSnaps[0] : null;
-    const dayMap = Object.fromEntries((dayAgo?.rows || []).map(r => [String(r.n), r.clicks || 0]));
-
-    const rows = S.statsShops.filter(r => {
+    const { map: growthMap } = computeDayGrowth();
+    let rows = S.statsShops.filter(r => {
       if (r.status !== "Опубликован" && r.status !== "Завершён") return false;
       if (S.statsGroup !== "all" && r.group_name !== S.statsGroup) return false;
       if (S.statsFilter === "orders" && r.orders <= 0) return false;
       if (S.statsFilter === "hit" && r.clicks < 30) return false;
       if (S.statsFilter === "warm" && (r.clicks < 5 || r.clicks >= 30)) return false;
+      if (S.statsFilter === "post" && r.format !== "Пост") return false;
+      if (S.statsFilter === "clip" && r.format !== "Клип") return false;
       if (S.statsSearch && !`${r.n} ${r.product} ${r.group_name}`.toLowerCase().includes(S.statsSearch)) return false;
       return true;
     });
 
+    const dir = S.statsSortDir === "desc" ? -1 : 1;
+    const f = S.statsSortBy;
+    rows.sort((a, b) => {
+      if (f === "product") return dir * String(a.product || "").localeCompare(String(b.product || ""), "ru");
+      if (f === "published") return dir * String(a.published || "").localeCompare(String(b.published || ""));
+      if (f === "views") {
+        // Шопсы без данных о просмотрах всегда внизу
+        if (a.views == null && b.views == null) return b.clicks - a.clicks;
+        if (a.views == null) return 1;
+        if (b.views == null) return -1;
+        return dir * (a.views - b.views) || (b.clicks - a.clicks);
+      }
+      const valOf = r => {
+        if (f === "day") return growthMap.get(String(r.n)) || 0;
+        if (f === "orders") return Number(r.orders) || 0;
+        if (f === "forecast") return Number(r.forecast) || 0;
+        if (f === "earned") return Number(r.earned) || 0;
+        return Number(r.clicks) || 0;
+      };
+      return dir * (valOf(a) - valOf(b)) || (b.clicks - a.clicks);
+    });
+
+    const dirTxt = S.statsSortDir === "desc" ? "от большего к меньшему" : "от меньшего к большему";
+    $("stats-table-sub").textContent = `Показано: ${rows.length} · Сортировка: ${SORT_LABELS[f]} (${dirTxt}). Название ведёт на пост в ВК.`;
+
     $("stats-tbody").innerHTML = rows.map(r => {
-      const d = r.clicks - (dayMap[String(r.n)] || 0);
+      const d = growthMap.get(String(r.n)) || 0;
       return `
         <tr>
           <td>${r.pic_url ? `<img src="${esc(r.pic_url)}" data-zoom="1" loading="lazy" />` : "—"}</td>
-          <td style="max-width:260px">
+          <td style="max-width:290px">
             ${r.url ? `<a href="${esc(r.url)}" target="_blank"><b>${esc(r.product)}</b></a>` : `<b>${esc(r.product)}</b>`}
-            <div class="muted">${(r.published || "").slice(0, 10)} · ${r.price} ₽ · ${r.rate}%${r.days_left != null ? ` · ост. ${r.days_left} дн.` : ""}</div>
+            <div class="muted">${esc(r.group_name)} · ${esc(r.format.toLowerCase())} · ${fmt(r.price)} ₽, ${r.rate}%${r.days_left != null ? ` · ост. ${r.days_left} дн.` : ""}</div>
           </td>
-          <td>${esc(r.group_name)}</td>
-          <td class="muted">${esc(r.format)}</td>
-          <td class="r">${fmt(r.views)}</td>
-          <td class="r"><b>${fmt(r.clicks)}</b></td>
-          <td class="r">${d > 0 ? `<span style="color:var(--ok);font-weight:600">+${fmt(d)}</span>` : "—"}</td>
-          <td class="r">${r.orders > 0 ? `<b>${r.orders}</b>${r.bought ? `<div class="muted">вык. ${r.bought}</div>` : ""}` : "0"}</td>
-          <td class="r">${r.forecast ? fmt(r.forecast) + " ₽" : "—"}</td>
-          <td class="r" style="${r.earned ? "color:var(--ok);font-weight:600" : ""}">${r.earned ? fmt(r.earned) + " ₽" : "—"}</td>
+          <td class="muted" style="white-space:nowrap">${fmtDayShort(r.published)}</td>
+          <td class="r ${r.views ? "" : "muted"}">${r.views == null ? "—" : fmt(r.views)}</td>
+          <td class="r ${r.clicks ? "" : "muted"}"><b>${fmt(r.clicks)}</b></td>
+          <td class="r">${d > 0 ? `<span class="ss-up">${signed(d)}</span>` : `<span class="muted">0</span>`}</td>
+          <td class="r ${r.orders ? "" : "muted"}">${r.orders > 0 ? `<b>${r.orders}</b>${r.bought ? `<div class="muted">вык. ${r.bought}</div>` : ""}` : "0"}</td>
+          <td class="r ${r.forecast ? "" : "muted"}">${r.forecast ? fmt(r.forecast) + " ₽" : "0"}</td>
+          <td class="r" style="${r.earned ? "color:var(--ok);font-weight:600" : "color:var(--muted)"}">${r.earned ? fmt(r.earned) + " ₽" : "0"}</td>
         </tr>`;
-    }).join("") || `<tr><td colspan="10" class="muted" style="text-align:center;padding:20px">Ничего не найдено</td></tr>`;
+    }).join("") || `<tr><td colspan="9" class="muted" style="text-align:center;padding:20px">По фильтру шопсов нет</td></tr>`;
   }
 
   // ==================== 6. ДОСТУП И КЛИКИ (АДМИН) ====================
