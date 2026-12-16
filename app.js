@@ -739,9 +739,9 @@
         const ap = `${lp} L${sx(pts.length - 1)},42 L${sx(0)},42 Z`;
         sparkHtml = `
           <div class="ss-spark" data-spark="${esc(r.n)}">
-            <svg viewBox="0 0 300 42" preserveAspectRatio="none">
-              <path d="${ap}" fill="var(--primary)" opacity="0.13" />
-              <path d="${lp}" fill="none" stroke="var(--primary)" stroke-width="2" vector-effect="non-scaling-stroke" />
+            <svg viewBox="0 0 300 44" preserveAspectRatio="none">
+              <path d="${ap}" fill="var(--ss-accent)" opacity="0.13" />
+              <path d="${lp}" fill="none" stroke="var(--ss-accent)" stroke-width="2" vector-effect="non-scaling-stroke" />
             </svg>
             <div class="ss-tip" hidden></div>
           </div>`;
@@ -802,7 +802,7 @@
           <span><b>${esc(x.product)}</b> <span class="muted">· ${esc(x.group)}</span></span>
           <span class="ss-up">${signed(x.d)}</span>
         </div>
-        <div class="bar-track"><div class="bar-fill" style="width:${Math.max(3, Math.round((x.d / maxG) * 100))}%"></div></div>
+        <div class="ss-bar-track"><div class="ss-bar-fill" style="width:${Math.max(3, Math.round((x.d / maxG) * 100))}%;background:var(--ss-accent)"></div></div>
       </div>
     `).join("") || `<div class="muted">За последние сутки новых кликов нет.</div>`;
 
@@ -820,7 +820,7 @@
           <span><b>${esc(x.g)}</b> <span class="muted">· ${x.cnt} ${plural(x.cnt, W_SHOP)}${x.orders ? ` · ${x.orders} ${plural(x.orders, W_ORDER)}` : ""} · ${fmt(x.fc + x.ea)} ₽</span></span>
           <span><b>${fmt(x.clicks)}</b> <span class="muted">${plural(x.clicks, W_CLICK)}</span></span>
         </div>
-        <div class="bar-track"><div class="bar-fill" style="width:${Math.max(3, Math.round((x.clicks / maxC) * 100))}%;background:#0ea5e9"></div></div>
+        <div class="ss-bar-track"><div class="ss-bar-fill" style="width:${Math.max(3, Math.round((x.clicks / maxC) * 100))}%;background:var(--ss-accent2)"></div></div>
       </div>
     `).join("");
 
@@ -830,9 +830,9 @@
     const cSilent = pub.filter(r => r.clicks < 5).length;
     const tot = Math.max(1, pub.length);
     const spItems = [
-      { label: "Залетели", cnt: cHit, color: "var(--primary)" },
-      { label: "Теплятся", cnt: cWarm, color: "#0ea5e9" },
-      { label: "Тишина", cnt: cSilent, color: "var(--border)" },
+      { label: "Залетели", cnt: cHit, color: "var(--ss-accent)" },
+      { label: "Теплятся", cnt: cWarm, color: "var(--ss-accent2)" },
+      { label: "Тишина", cnt: cSilent, color: "var(--ss-muted-bar)" },
     ];
     $("stats-spread").innerHTML = `
       <div class="ss-stack-bar">
@@ -880,14 +880,21 @@
     $("trend-sub").textContent = `Все ${pts.length} срезов · сейчас ${fmt(vals.at(-1))} ${plural(vals.at(-1), unitW)}`;
     host.innerHTML = `
       <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
+        <defs>
+          <linearGradient id="ss-tr-grad" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stop-color="var(--ss-accent)" stop-opacity="0.30" />
+            <stop offset="100%" stop-color="var(--ss-accent)" stop-opacity="0" />
+          </linearGradient>
+        </defs>
         ${ticks.map(t => `
-          <line x1="${pL}" y1="${y(t).toFixed(1)}" x2="${W - pR}" y2="${y(t).toFixed(1)}" stroke="var(--border)" stroke-dasharray="3 3" />
+          <line x1="${pL}" y1="${y(t).toFixed(1)}" x2="${W - pR}" y2="${y(t).toFixed(1)}" stroke="var(--border)" />
           <text x="${pL - 8}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="12">${t >= 10000 ? Math.round(t / 1000) + "к" : fmt(t)}</text>
         `).join("")}
-        <path d="${area}" fill="var(--primary)" opacity="0.16" />
-        <path d="${path}" fill="none" stroke="var(--primary)" stroke-width="2.4" stroke-linejoin="round" />
-        <circle cx="${x(pts.length - 1).toFixed(1)}" cy="${y(vals.at(-1)).toFixed(1)}" r="5" fill="var(--primary)" />
-        <text x="${x(pts.length - 1).toFixed(1)}" y="${(y(vals.at(-1)) - 10).toFixed(1)}" text-anchor="end" fill="var(--fg)" font-size="13" font-weight="600">${fmt(vals.at(-1))}</text>
+        <path d="${area}" fill="url(#ss-tr-grad)" />
+        <path d="${path}" fill="none" stroke="var(--ss-accent)" stroke-width="2.2" stroke-linejoin="round" />
+        <circle class="ss-pulse" cx="${x(pts.length - 1).toFixed(1)}" cy="${y(vals.at(-1)).toFixed(1)}" r="5" fill="var(--ss-accent)" />
+        <circle cx="${x(pts.length - 1).toFixed(1)}" cy="${y(vals.at(-1)).toFixed(1)}" r="5" fill="var(--ss-accent)" />
+        <text x="${x(pts.length - 1).toFixed(1)}" y="${(y(vals.at(-1)) - 12).toFixed(1)}" text-anchor="end" fill="var(--fg)" font-size="13" font-weight="500">${fmt(vals.at(-1))}</text>
         ${xMarks.map((idx, j) => `
           <text x="${x(idx).toFixed(1)}" y="${H - 7}" text-anchor="${j === 0 ? "start" : j === xMarks.length - 1 ? "end" : "middle"}" fill="var(--muted)" font-size="12">${fmtDayShort(pts[idx].at)}</text>
         `).join("")}
