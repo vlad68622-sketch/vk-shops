@@ -167,6 +167,8 @@
       .on("postgres_changes", { event: "*", schema: "public", table: "board_talk" }, reloadDebounced)
       .on("postgres_changes", { event: "*", schema: "public", table: "board_meta" }, reloadDebounced)
       .on("postgres_changes", { event: "*", schema: "public", table: "activity_log" }, reloadDebounced)
+      .on("postgres_changes", { event: "*", schema: "public", table: "stats_shops" }, reloadDebounced)
+      .on("postgres_changes", { event: "*", schema: "public", table: "stats_snapshots" }, reloadDebounced)
       .subscribe();
   }
 
@@ -581,7 +583,28 @@
   const fmtWhenShort = iso => iso ? new Date(iso).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
   const signed = v => (v > 0 ? "+" : "") + fmt(v);
 
-  $("stats-refresh-btn").onclick = loadAll;
+  $("stats-refresh-btn").onclick = async () => {
+    const btn = $("stats-refresh-btn");
+    const prevTxt = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Обновляю…";
+    try {
+      if (canEdit()) {
+        await sb.from("board_meta").upsert({
+          id: "stats_refresh_req",
+          data: { requested_at: Date.now(), by: S.me.display_name },
+          updated_by: S.me.display_name,
+          updated_at: new Date().toISOString(),
+        });
+      }
+      await loadAll();
+      toast("Запросил свежие цифры из AdBlogger — обновятся автоматически за ~20–30 с");
+    } catch (err) {
+      toast("Ошибка обновления: " + (err?.message || err));
+    } finally {
+      setTimeout(() => { btn.disabled = false; btn.textContent = prevTxt; }, 2500);
+    }
+  };
   document.querySelectorAll("[data-metric]").forEach(b => {
     b.onclick = () => {
       S.statsMetric = b.dataset.metric;
