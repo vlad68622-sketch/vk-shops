@@ -247,10 +247,50 @@ textarea { resize: vertical; line-height: 1.5; }
 .photo-box img {
   width: 100%;
   aspect-ratio: 3 / 4;
-  object-fit: cover;
+  object-fit: contain;
   border-radius: 6px;
   cursor: zoom-in;
-  background: var(--border);
+  background: #141418;
+}
+.work-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+}
+.work-banner.working {
+  background: #eef6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+.work-banner.warn {
+  background: var(--warn-bg);
+  border-color: #fcd34d;
+  color: var(--warn);
+}
+.work-banner.done {
+  background: var(--ok-bg);
+  border-color: #86efac;
+  color: var(--ok);
+}
+.work-spin {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2.5px solid currentColor;
+  border-top-color: transparent;
+  flex-shrink: 0;
+  animation: wk-spin 0.9s linear infinite;
+}
+@keyframes wk-spin { to { transform: rotate(360deg); } }
+.btn-active-ring {
+  box-shadow: 0 0 0 2px #111827 inset;
+  font-weight: 700;
 }
 
 .clip-layout {

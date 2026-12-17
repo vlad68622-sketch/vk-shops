@@ -227,7 +227,7 @@
   }
 
   // ==================== 1. ШОПСЫ ====================
-  const SHOP_ST = { review: ["На проверке", "pill-mute"], changes: ["Нужны правки", "pill-warn"], approved: ["Да, подавать", "pill-ok"], submitted: ["Подано", "pill-ok"] };
+  const SHOP_ST = { review: ["На проверке", "pill-mute"], changes: ["Правки у агента…", "pill-warn"], approved: ["В работе · подаю в AdBlogger…", "pill-ok"], submitted: ["Подано в AdBlogger", "pill-ok"] };
 
   $("shop-filters").onclick = e => {
     const c = e.target.closest(".chip"); if (!c) return;
@@ -283,11 +283,15 @@
           ${canEdit() ? `
             <div class="row-gap" style="margin-top:10px">
               <button class="btn btn-primary btn-sm" data-save-shop="${esc(s.id)}">Сохранить текст</button>
-              <button class="btn btn-ok btn-sm" data-shop-st="${esc(s.id)}" data-val="approved">Да, подавать</button>
-              <button class="btn btn-warn btn-sm" data-shop-st="${esc(s.id)}" data-val="changes">Нужны правки</button>
+              <button class="btn btn-ok btn-sm ${s.status === "approved" ? "btn-active-ring" : ""}" data-shop-st="${esc(s.id)}" data-val="approved">${s.status === "approved" ? "✓ Одобрено" : "Да, подавать"}</button>
+              <button class="btn btn-warn btn-sm ${s.status === "changes" ? "btn-active-ring" : ""}" data-shop-st="${esc(s.id)}" data-val="changes">${s.status === "changes" ? "✓ Нужны правки" : "Нужны правки"}</button>
               <button class="btn btn-ghost btn-sm" data-shop-st="${esc(s.id)}" data-val="review">На проверке</button>
             </div>
           ` : ""}
+
+          ${s.status === "approved" ? `<div class="work-banner working"><span class="work-spin"></span><span>Задача принята (${esc(s.status_by || "команда")}) — агент загружает шопс в VK AdBlogger…</span></div>` : ""}
+          ${s.status === "changes" ? `<div class="work-banner warn"><span class="work-spin"></span><span>Правки отправлены агенту — скоро обновит карточку…</span></div>` : ""}
+          ${s.status === "submitted" ? `<div class="work-banner done"><span>✓ Подано в VK AdBlogger${s.extra?.appId ? ` · заявка №${esc(s.extra.appId)}` : ""} (на модерации)</span></div>` : ""}
 
           <div class="notes-box">
             ${notes.map(n => `
