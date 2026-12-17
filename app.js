@@ -319,14 +319,28 @@
       saveBtn.disabled = true;
       const { error } = await sb.from("board_shops").update({ text, updated_by: S.me.display_name, updated_at: new Date().toISOString() }).eq("id", id);
       saveBtn.disabled = false;
-      if (error) toast("Ошибка: " + error.message); else toast("Текст шопса сохранён");
+      if (error) toast("Ошибка: " + error.message);
+      else {
+        const cur = S.shops.find(x => x.id === id);
+        if (cur) { cur.text = text; cur.updated_by = S.me.display_name; }
+        renderShops();
+        toast("Текст шопса сохранён");
+      }
       return;
     }
     const stBtn = e.target.closest("[data-shop-st]");
     if (stBtn) {
       const id = stBtn.dataset.shopSt, status = stBtn.dataset.val;
+      stBtn.disabled = true;
       const { error } = await sb.from("board_shops").update({ status, status_by: S.me.display_name, status_at: new Date().toISOString() }).eq("id", id);
-      if (error) toast("Ошибка: " + error.message); else toast("Статус обновлён");
+      stBtn.disabled = false;
+      if (error) toast("Ошибка: " + error.message);
+      else {
+        const cur = S.shops.find(x => x.id === id);
+        if (cur) { cur.status = status; cur.status_by = S.me.display_name; }
+        renderShops();
+        toast(`Статус изменён: ${SHOP_ST[status]?.[0] || status}`);
+      }
       return;
     }
     const noteBtn = e.target.closest("[data-note-send]");
