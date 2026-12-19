@@ -37,8 +37,80 @@
   const fmtDt = iso => {
     if (!iso) return "—";
     const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
     return d.toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) + " МСК";
   };
+  const fmtDtShort = iso => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    return d.toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  };
+  const fmtDelta = (fromIso, toIso) => {
+    if (!fromIso || !toIso) return "";
+    const diffMin = Math.round((new Date(toIso) - new Date(fromIso)) / 60000);
+    if (!isFinite(diffMin) || diffMin < 0) return "";
+    if (diffMin < 60) return `+${diffMin}м`;
+    const h = Math.floor(diffMin / 60), m = diffMin % 60;
+    if (h < 48) return m ? `+${h}ч ${m}м` : `+${h}ч`;
+    return `+${Math.round(h / 24)}д`;
+  };
+  const parseRuDate = str => {
+    if (!str) return null;
+    if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+      const s = str.includes("T") ? str : str.replace(" ", "T") + (str.length <= 10 ? "T00:00:00+03:00" : ":00+03:00");
+      const d = new Date(s);
+      return isNaN(d.getTime()) ? null : d.toISOString();
+    }
+    return null;
+  };
+  const normGrp = g => {
+    const s = String(g || "").toLowerCase();
+    if (s.includes("дач")) return "Дача";
+    if (s.includes("рит")) return "Рита";
+    if (s.includes("там")) return "Тамара";
+    if (s.includes("кух")) return "Кухня";
+    if (s.includes("сов")) return "Советы";
+    return s;
+  };
+  const findStatMatch = ({ appId, product, shortName, groupName, format }) => {
+    if (appId) {
+      const byId = S.statsShops.find(r => String(r.n) === String(appId));
+      if (byId) return byId;
+    }
+    const g = normGrp(groupName);
+    const needle = String(shortName || product || "").toLowerCase().replace(/[^а-яa-z0-9 ]/gi, " ").trim();
+    const words = needle.split(/\s+/).filter(w => w.length >= 4).slice(0, 3);
+    if (!words.length) return null;
+    const cands = S.statsShops.filter(r => (!g || normGrp(r.group_name) === g) && (!format || r.format === format));
+    let best = null, bestScore = 0;
+    for (const r of cands) {
+      const hay = String(r.product || "").toLowerCase();
+      const score = words.reduce((acc, w) => acc + (hay.includes(w) ? 1 : 0), 0);
+      if (score > bestScore && score >= Math.min(2, words.length)) { bestScore = score; best = r; }
+    }
+    return best;
+  };
+  const extractSubmissionFromNotes = notes => {
+    for (let i = notes.length - 1; i >= 0; i--) {
+      const b = String(notes[i].body || "");
+      const m = b.match(/заявк[аеиу]?\s*№?\s*(\d{7,9})/i);
+      if (m && /подал|подано|переподал|на модерации/i.test(b)) {
+        return { appId: m[1], at: notes[i].created_at };
+      }
+    }
+    return null;
+  };
+  const renderTimeline = steps => `
+    <div class="tl-bar">
+      ${steps.map(st => `
+        <div class="tl-step ${st.cls || ""}">
+          <div class="tl-lbl"><span>${esc(st.label)}</span>${st.delta ? `<span class="tl-delta">${esc(st.delta)}</span>` : ""}</div>
+          <div class="tl-val">${st.val ? esc(st.val) : "—"}</div>
+          ${st.sub ? `<div class="tl-sub">${esc(st.sub)}</div>` : ""}
+        </div>
+      `).join("")}
+    </div>`;
   const canEdit = () => S.me && (S.me.role === "admin" || S.me.role === "editor");
   const isAdmin = () => S.me && S.me.role === "admin";
   const roleLabel = r => r === "admin" ? "Админ" : r === "editor" ? "Редактор" : "Просмотр";
@@ -243,6 +315,31 @@
       if (S.shopSearch && !`${s.n} ${s.product} ${s.group_name} ${s.text}`.toLowerCase().includes(S.shopSearch)) return false;
       return true;
     });
+    // Полоса динамики по шопсам
+    const dynEl = $("shops-dynamics");
+    if (dynEl) {
+      let cRev = 0, cApp = 0, cMod = 0, cPub = 0, c7d = 0;
+      const weekAgo = Date.now() - 7 * 86400_000;
+      for (const s of S.shops) {
+        const ex = s.extra || {};
+        const noteSub = extractSubmissionFromNotes(S.notes.filter(n => n.shop_id === s.id));
+        const stM = findStatMatch({ appId: ex.appId || noteSub?.appId, product: s.product, groupName: s.group_name, format: "Пост" });
+        const pubIso = ex.published_at || parseRuDate(stM?.published);
+        const subIso = ex.submitted_at || noteSub?.at;
+        if (stM && (stM.status === "Опубликован" || stM.status === "Завершён")) cPub++;
+        else if (s.status === "submitted" || subIso) cMod++;
+        else if (s.status === "approved") cApp++;
+        else if (s.status === "review" || s.status === "changes") cRev++;
+        const anyTs = new Date(pubIso || subIso || s.status_at || s.updated_at || 0).getTime();
+        if (anyTs >= weekAgo) c7d++;
+      }
+      dynEl.innerHTML = `
+        <div class="dyn-chip"><span class="dyn-k">На проверке</span><span class="dyn-v">${cRev}</span></div>
+        <div class="dyn-chip info"><span class="dyn-k">Одобрено</span><span class="dyn-v">${cApp}</span></div>
+        <div class="dyn-chip warn"><span class="dyn-k">На модерации</span><span class="dyn-v">${cMod}</span></div>
+        <div class="dyn-chip ok"><span class="dyn-k">Выложено в AdBlogger</span><span class="dyn-v">${cPub}</span></div>
+        <div class="dyn-chip"><span class="dyn-k">Активность за 7 дн.</span><span class="dyn-v">${c7d}</span></div>`;
+    }
     const el = $("shops-list");
     if (!list.length) { el.innerHTML = `<div class="card muted">Шопсов по фильтру не найдено.</div>`; return; }
 
@@ -250,6 +347,25 @@
       const [stLabel, stCls] = SHOP_ST[s.status] || [s.status, "pill-mute"];
       const notes = S.notes.filter(n => n.shop_id === s.id);
       const photos = Array.isArray(s.photos) ? s.photos : [];
+      const ex = s.extra || {};
+      const noteSub = extractSubmissionFromNotes(notes);
+      const appId = ex.appId || noteSub?.appId || null;
+      const stM = findStatMatch({ appId, product: s.product, groupName: s.group_name, format: "Пост" });
+      const createdAt = ex.created_at || (s.batch ? s.batch.match(/\d{2}\.\d{2}/)?.[0] : null) || s.updated_at;
+      const approvedAt = ex.approved_at || (["approved", "submitted"].includes(s.status) ? s.status_at : null);
+      const submittedAt = ex.submitted_at || noteSub?.at || (s.status === "submitted" ? (s.updated_at || s.status_at) : null);
+      const pubIso = ex.published_at || parseRuDate(stM?.published);
+      const isPub = stM && (stM.status === "Опубликован" || stM.status === "Завершён");
+      const isSched = stM && /Запланир/i.test(stM.status || "");
+      const isRej = stM && /Отказ|Rework/i.test(stM.status || "");
+
+      const tlHtml = renderTimeline([
+        { label: "1. Создан", val: createdAt && createdAt.length > 6 ? fmtDtShort(createdAt) : (createdAt || "—"), sub: s.batch || "карточка", cls: "done" },
+        { label: "2. Одобрен", val: approvedAt ? fmtDtShort(approvedAt) : "", sub: s.status_by ? `кто: ${s.status_by}` : (s.status === "changes" ? "на правках" : "ждёт клика"), cls: approvedAt ? "done" : (s.status === "changes" ? "warn" : "") },
+        { label: "3. На модерацию", val: submittedAt ? fmtDtShort(submittedAt) : "", delta: fmtDelta(approvedAt, submittedAt), sub: appId ? `заявка №${appId}` : (s.status === "approved" ? "загружается…" : "не подан"), cls: isRej ? "bad" : (submittedAt ? "done" : (s.status === "approved" ? "active" : "")) },
+        { label: "4. В AdBlogger", val: pubIso ? fmtDtShort(pubIso) : (stM?.status || ""), delta: fmtDelta(submittedAt, pubIso), sub: stM ? `${stM.status}${isPub ? ` · ${fmt(stM.views)} пр · ${fmt(stM.clicks)} кл · ${stM.orders} зак` : ""}` : "ещё не вышел", cls: isPub ? "done" : (isRej ? "bad" : (isSched ? "active" : "")) },
+      ]);
+
       return `
         <article class="card" data-shop="${esc(s.id)}">
           <div class="row-between">
@@ -261,6 +377,7 @@
             </div>
             <span class="pill ${stCls}">${stLabel}</span>
           </div>
+          ${tlHtml}
           ${s.hook ? `<div class="muted" style="margin-top:6px">Хук: ${esc(s.hook)}</div>` : ""}
 
           <div class="photos-row">
@@ -335,13 +452,17 @@
     const stBtn = e.target.closest("[data-shop-st]");
     if (stBtn) {
       const id = stBtn.dataset.shopSt, status = stBtn.dataset.val;
+      const cur = S.shops.find(x => x.id === id);
+      const nowIso = new Date().toISOString();
+      const nextExtra = { ...(cur?.extra || {}) };
+      if (status === "approved") nextExtra.approved_at = nowIso;
+      if (status === "submitted") nextExtra.submitted_at = nowIso;
       stBtn.disabled = true;
-      const { error } = await sb.from("board_shops").update({ status, status_by: S.me.display_name, status_at: new Date().toISOString() }).eq("id", id);
+      const { error } = await sb.from("board_shops").update({ status, status_by: S.me.display_name, status_at: nowIso, extra: nextExtra }).eq("id", id);
       stBtn.disabled = false;
       if (error) toast("Ошибка: " + error.message);
       else {
-        const cur = S.shops.find(x => x.id === id);
-        if (cur) { cur.status = status; cur.status_by = S.me.display_name; }
+        if (cur) { cur.status = status; cur.status_by = S.me.display_name; cur.status_at = nowIso; cur.extra = nextExtra; }
         renderShops();
         toast(`Статус изменён: ${SHOP_ST[status]?.[0] || status}`);
       }
@@ -405,6 +526,31 @@
       if (S.clipSearch && !`${c.n} ${c.title} ${c.short_name} ${c.group_name} ${c.script}`.toLowerCase().includes(S.clipSearch)) return false;
       return true;
     });
+    // Полоса динамики по роликам
+    const dynEl = $("clips-dynamics");
+    if (dynEl) {
+      let cMontage = 0, cVidRev = 0, cMod = 0, cPub = 0, c7d = 0;
+      const weekAgo = Date.now() - 7 * 86400_000;
+      for (const c of S.clips) {
+        const ex = c.extra || {};
+        const noteSub = extractSubmissionFromNotes(S.notes.filter(n => n.shop_id === `clip:${c.id}`));
+        const stM = findStatMatch({ appId: ex.appId || noteSub?.appId, shortName: c.short_name, product: c.title, groupName: c.group_name, format: "Клип" });
+        const pubIso = ex.published_at || parseRuDate(stM?.published);
+        const subIso = ex.submitted_at || noteSub?.at;
+        if (stM && (stM.status === "Опубликован" || stM.status === "Завершён")) cPub++;
+        else if (c.video_status === "submitted" || subIso || (stM && /модерац|Запланир/i.test(stM.status || ""))) cMod++;
+        else if (c.video && c.video_status === "review") cVidRev++;
+        else if (c.status === "yes" && !c.video) cMontage++;
+        const anyTs = new Date(pubIso || subIso || c.video_at || c.status_at || c.updated_at || 0).getTime();
+        if (anyTs >= weekAgo) c7d++;
+      }
+      dynEl.innerHTML = `
+        <div class="dyn-chip info"><span class="dyn-k">В монтаже</span><span class="dyn-v">${cMontage}</span></div>
+        <div class="dyn-chip"><span class="dyn-k">Видео на проверке</span><span class="dyn-v">${cVidRev}</span></div>
+        <div class="dyn-chip warn"><span class="dyn-k">На модерации</span><span class="dyn-v">${cMod}</span></div>
+        <div class="dyn-chip ok"><span class="dyn-k">Выложено в AdBlogger</span><span class="dyn-v">${cPub}</span></div>
+        <div class="dyn-chip"><span class="dyn-k">Активность за 7 дн.</span><span class="dyn-v">${c7d}</span></div>`;
+    }
     const el = $("clips-list");
     if (!list.length) { el.innerHTML = `<div class="card muted">Роликов по фильтру нет.</div>`; return; }
 
@@ -412,6 +558,28 @@
       const [stL, stC] = CLIP_ST[c.status] || [c.status, "pill-mute"];
       const vst = c.video_status ? (VID_ST[c.video_status] || [c.video_status, "pill-mute"]) : null;
       const notes = S.notes.filter(n => n.shop_id === `clip:${c.id}`);
+      const ex = c.extra || {};
+      const noteSub = extractSubmissionFromNotes(notes);
+      const appId = ex.appId || noteSub?.appId || null;
+      const stM = findStatMatch({ appId, shortName: c.short_name, product: c.title, groupName: c.group_name, format: "Клип" });
+
+      const inMontageAt = ex.in_montage_at || (c.status === "yes" ? c.status_at : null);
+      const renderedAt = c.video_at || ex.rendered_at || null;
+      const approvedAt = ex.video_approved_at || (["approved", "submitted"].includes(c.video_status) ? c.video_status_at : null);
+      const submittedAt = ex.submitted_at || noteSub?.at || (c.video_status === "submitted" ? c.video_status_at : null);
+      const pubIso = ex.published_at || parseRuDate(stM?.published);
+      const isPub = stM && (stM.status === "Опубликован" || stM.status === "Завершён");
+      const isSched = stM && /Запланир/i.test(stM.status || "");
+      const isRej = stM && /Отказ|Rework/i.test(stM.status || "");
+
+      const tlHtml = renderTimeline([
+        { label: "1. В монтаж", val: inMontageAt ? fmtDtShort(inMontageAt) : "", sub: c.status === "yes" ? (c.status_by ? `одобрил: ${c.status_by}` : "одобрено") : "ждёт одобрения", cls: inMontageAt ? "done" : (c.status === "changes" ? "warn" : "") },
+        { label: "2. Смонтирован", val: renderedAt ? fmtDtShort(renderedAt) : "", delta: fmtDelta(inMontageAt, renderedAt), sub: c.video ? `v${c.video_ver || 1}${c.video_len ? ` · ${c.video_len}с` : ""}` : (c.status === "yes" ? "в процессе…" : "—"), cls: renderedAt ? "done" : (c.status === "yes" ? "active" : "") },
+        { label: "3. Одобрен", val: approvedAt ? fmtDtShort(approvedAt) : "", delta: fmtDelta(renderedAt, approvedAt), sub: c.video_status_by ? `кто: ${c.video_status_by}` : (c.video_status === "review" ? "ждёт проверки" : "—"), cls: approvedAt ? "done" : (c.video_status === "changes" ? "warn" : "") },
+        { label: "4. На модерацию", val: submittedAt ? fmtDtShort(submittedAt) : "", delta: fmtDelta(approvedAt || renderedAt, submittedAt), sub: appId ? `заявка №${appId}` : (c.video_status === "approved" ? "загружается…" : "не подан"), cls: isRej ? "bad" : (submittedAt ? "done" : (c.video_status === "approved" ? "active" : "")) },
+        { label: "5. В AdBlogger", val: pubIso ? fmtDtShort(pubIso) : (stM?.status || ""), delta: fmtDelta(submittedAt, pubIso), sub: stM ? `${stM.status}${isPub ? ` · ${fmt(stM.views)} пр · ${fmt(stM.clicks)} кл · ${stM.orders} зак` : ""}` : "ещё не вышел", cls: isPub ? "done" : (isRej ? "bad" : (isSched ? "active" : "")) },
+      ]);
+
       return `
         <article class="card">
           <div class="row-between">
@@ -426,6 +594,10 @@
               ${vst ? `<span class="pill ${vst[1]}">${vst[0]}</span>` : ""}
             </div>
           </div>
+          ${tlHtml}
+          ${c.status === "yes" && !c.video ? `<div class="work-banner working"><span class="work-spin"></span><span>В монтаже (${esc(c.status_by || "команда")}) — агент собирает ролик…</span></div>` : ""}
+          ${c.video_status === "approved" ? `<div class="work-banner working"><span class="work-spin"></span><span>Видео одобрено (${esc(c.video_status_by || "команда")}) — загружаем в VK AdBlogger…</span></div>` : ""}
+          ${(c.video_status === "submitted" || submittedAt) && !isPub ? `<div class="work-banner done"><span>✓ Подан в VK AdBlogger${appId ? ` · заявка №${esc(appId)}` : ""} (${esc(stM?.status || "на модерации")})</span></div>` : ""}
 
           <div class="clip-layout">
             <div class="stack">
@@ -489,14 +661,25 @@
     const cst = e.target.closest("[data-clip-st]");
     if (cst) {
       const id = cst.dataset.clipSt, status = cst.dataset.val;
-      const { error } = await sb.from("board_clips").update({ status, status_by: S.me.display_name, status_at: new Date().toISOString() }).eq("id", id);
+      const cur = S.clips.find(x => x.id === id);
+      const nowIso = new Date().toISOString();
+      const nextExtra = { ...(cur?.extra || {}) };
+      if (status === "yes") nextExtra.in_montage_at = nowIso;
+      const { error } = await sb.from("board_clips").update({ status, status_by: S.me.display_name, status_at: nowIso, extra: nextExtra }).eq("id", id);
+      if (!error && cur) { cur.status = status; cur.status_by = S.me.display_name; cur.status_at = nowIso; cur.extra = nextExtra; renderClips(); }
       toast(error ? error.message : "Статус ролика обновлён");
       return;
     }
     const vst = e.target.closest("[data-clip-vst]");
     if (vst) {
       const id = vst.dataset.clipVst, video_status = vst.dataset.val;
-      const { error } = await sb.from("board_clips").update({ video_status, video_status_by: S.me.display_name, video_status_at: new Date().toISOString() }).eq("id", id);
+      const cur = S.clips.find(x => x.id === id);
+      const nowIso = new Date().toISOString();
+      const nextExtra = { ...(cur?.extra || {}) };
+      if (video_status === "approved") nextExtra.video_approved_at = nowIso;
+      if (video_status === "submitted") nextExtra.submitted_at = nowIso;
+      const { error } = await sb.from("board_clips").update({ video_status, video_status_by: S.me.display_name, video_status_at: nowIso, extra: nextExtra }).eq("id", id);
+      if (!error && cur) { cur.video_status = video_status; cur.video_status_by = S.me.display_name; cur.video_status_at = nowIso; cur.extra = nextExtra; renderClips(); }
       toast(error ? error.message : "Статус видео обновлён");
       return;
     }

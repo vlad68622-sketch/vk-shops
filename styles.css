@@ -293,6 +293,60 @@ textarea { resize: vertical; line-height: 1.5; }
   font-weight: 700;
 }
 
+/* Таймлайн динамики по этапам (монтаж -> модерация -> AdBlogger) */
+.dyn-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.dyn-chip {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 7px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 118px;
+}
+.dyn-chip .dyn-k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.dyn-chip .dyn-v { font-size: 16px; font-weight: 700; }
+.dyn-chip.ok .dyn-v { color: var(--ok); }
+.dyn-chip.warn .dyn-v { color: var(--warn); }
+.dyn-chip.info .dyn-v { color: #1d4ed8; }
+
+.tl-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+  padding: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.tl-step {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tl-step.done { border-color: #86efac; background: #f0fdf4; }
+.tl-step.active { border-color: #93c5fd; background: #eff6ff; }
+.tl-step.warn { border-color: #fcd34d; background: #fffbeb; }
+.tl-step.bad { border-color: #fca5a5; background: #fef2f2; }
+.tl-lbl { font-size: 11px; font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; gap: 4px; }
+.tl-step.done .tl-lbl { color: #166534; }
+.tl-step.active .tl-lbl { color: #1e40af; }
+.tl-step.bad .tl-lbl { color: #991b1b; }
+.tl-val { font-size: 12.5px; font-weight: 600; color: var(--fg); }
+.tl-sub { font-size: 11px; color: var(--muted); }
+.tl-delta { font-size: 10.5px; font-weight: 600; color: #0369a1; background: #e0f2fe; padding: 0 5px; border-radius: 999px; }
+
 .clip-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(240px, 0.7fr);
