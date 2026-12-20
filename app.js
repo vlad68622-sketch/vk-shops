@@ -896,7 +896,7 @@
     const bought = pub.reduce((a, r) => a + (Number(r.bought) || 0), 0);
     const forecast = pub.reduce((a, r) => a + (Number(r.forecast) || 0), 0);
     const earned = pub.reduce((a, r) => a + (Number(r.earned) || 0), 0);
-    const totalMoney = forecast + earned;
+    const forecastNet = Math.round(forecast * 0.92);
     const withClicks = pub.filter(r => (Number(r.clicks) || 0) > 0).length;
 
     // Живая вводная строка как на прошлом дашборде
@@ -929,7 +929,7 @@
       <div class="ss-kpi">
         <span class="ss-kpi-label">Прогноз дохода</span>
         <span class="ss-kpi-value">${fmt(forecast)} ₽</span>
-        <span class="ss-kpi-sub">после 8% ≈ ${fmt(Math.round(forecast * 0.92))} ₽ · получено ${fmt(earned)} ₽ · всего ${fmt(totalMoney)} ₽ (чист. ${fmt(Math.round(totalMoney * 0.92))} ₽)</span>
+        <span class="ss-kpi-sub">после налога ≈ ${fmt(forecastNet)} ₽ · получено ${fmt(earned)} ₽</span>
       </div>
       <div class="ss-kpi">
         <span class="ss-kpi-label">Шопсов в ленте</span>
