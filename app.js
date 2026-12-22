@@ -7,6 +7,9 @@
     session: null,
     me: null, // { user_id, email, display_name, role }
     shops: [],
+    kshops: [],
+    kFilter: "all",
+    kSearch: "",
     clips: [],
     products: [],
     notes: [],
@@ -33,6 +36,7 @@
 
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const isKostya = s => !!(s && s.extra && s.extra.owner === "kostya");
   const fmt = n => (n == null ? "—" : Number(n).toLocaleString("ru-RU"));
   const fmtDt = iso => {
     if (!iso) return "—";
@@ -202,7 +206,9 @@
       sb.from("stats_shops").select("*").order("clicks", { ascending: false }),
       sb.from("stats_snapshots").select("*").order("at", { ascending: true }).limit(200),
     ]);
-    S.shops = sh.data || [];
+    const allShops = sh.data || [];
+    S.kshops = allShops.filter(isKostya);
+    S.shops = allShops.filter(s => !isKostya(s));
     S.clips = cl.data || [];
     S.products = pr.data || [];
     S.notes = no.data || [];
@@ -246,6 +252,7 @@
 
   function renderHeader() {
     $("cnt-shops").textContent = S.shops.length;
+    if ($("cnt-kostya")) $("cnt-kostya").textContent = S.kshops.length;
     $("cnt-clips").textContent = S.clips.length;
     $("cnt-products").textContent = S.products.length;
     $("cnt-talk").textContent = S.talk.length;
@@ -271,6 +278,7 @@
 
   function renderCurrentTab() {
     if (S.tab === "shops") renderShops();
+    else if (S.tab === "kostya") renderKostya();
     else if (S.tab === "clips") renderClips();
     else if (S.tab === "products") renderProducts();
     else if (S.tab === "talk") renderTalk();
@@ -490,6 +498,185 @@
       await addNote(shopId, `photo${idx}`, `Предлагаю заменить фото ${idx} на это`, url);
     } catch (err) { toast("Ошибка загрузки: " + err.message); }
     inp.value = "";
+  };
+
+  // ==================== 1б. ШОПСЫ КОСТИ ====================
+  // Карточки для групп Кости: extra.owner = "kostya". В колонке status только review / changes:
+  // «забрал» и «выложил» лежат в extra.k_status, чтобы никто не принял их за команду подавать в AdBlogger Димы.
+  const K_ST = { review: ["На проверке у Кости", "pill-mute"], changes: ["Правки у агента…", "pill-warn"], taken: ["Нравится, Костя забрал", "pill-ok"], posted: ["Выложено в группу", "pill-ok"] };
+  const kState = s => (s.status === "changes" ? "changes" : (s.extra?.k_status || "review"));
+
+  async function downloadFile(url, name) {
+    try {
+      const r = await fetch(url, { mode: "cors" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const blob = await r.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch (err) {
+      window.open(url, "_blank", "noopener");
+    }
+  }
+  function downloadTextFile(text, name) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); toast("Текст скопирован"); }
+    catch (err) { toast("Не получилось скопировать, выдели текст вручную"); }
+  }
+
+  if ($("k-filters")) $("k-filters").onclick = e => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    S.kFilter = c.dataset.f;
+    $("k-filters").querySelectorAll(".chip").forEach(x => x.classList.toggle("active", x === c));
+    renderKostya();
+  };
+  if ($("k-search")) $("k-search").oninput = e => { S.kSearch = e.target.value.trim().toLowerCase(); renderKostya(); };
+
+  function renderKostya() {
+    const el = $("k-list");
+    if (!S.kshops.length) { el.innerHTML = `<div class="card muted">Шопсов для Кости пока нет. Агент добавит их сюда.</div>`; return; }
+    const list = S.kshops.filter(s => {
+      if (S.kFilter !== "all" && kState(s) !== S.kFilter) return false;
+      if (S.kSearch && !`${s.n} ${s.product} ${s.group_name} ${s.text}`.toLowerCase().includes(S.kSearch)) return false;
+      return true;
+    });
+    if (!list.length) { el.innerHTML = `<div class="card muted">По фильтру ничего не найдено.</div>`; return; }
+    el.innerHTML = list.map(s => {
+      const st = kState(s);
+      const [stLabel, stCls] = K_ST[st] || [st, "pill-mute"];
+      const ex = s.extra || {};
+      const notes = S.notes.filter(n => n.shop_id === s.id);
+      const photos = Array.isArray(s.photos) ? s.photos : [];
+      const abUrl = ex.offerId ? `https://adblogger.vk.ru/app/ad-products/catalog/${encodeURIComponent(ex.offerId)}` : "";
+      const ozUrl = ex.sku ? `https://ozon.ru/product/${encodeURIComponent(ex.sku)}` : "";
+      return `
+        <article class="card" data-kshop="${esc(s.id)}">
+          <div class="row-between">
+            <div class="row-gap">
+              <strong>№${esc(s.n)} · ${esc(s.product)}</strong>
+              <span class="pill pill-mute">${esc(s.group_name)}</span>
+              ${s.price ? `<span class="muted">${esc(s.price)}</span>` : ""}
+              ${s.batch ? `<span class="muted">${esc(s.batch)}</span>` : ""}
+            </div>
+            <span class="pill ${stCls}">${stLabel}</span>
+          </div>
+          <div class="row-gap" style="margin-top:8px">
+            ${abUrl ? `<a class="btn btn-primary btn-sm" href="${esc(abUrl)}" target="_blank" rel="noopener">Товар в AdBlogger</a>` : `<span class="muted">Ссылки на AdBlogger нет</span>`}
+            ${ozUrl ? `<a class="btn btn-ghost btn-sm" href="${esc(ozUrl)}" target="_blank" rel="noopener">Товар на Озоне</a>` : ""}
+            ${ex.group_url ? `<a class="btn btn-ghost btn-sm" href="${esc(ex.group_url)}" target="_blank" rel="noopener">Группа</a>` : ""}
+          </div>
+          ${s.hook ? `<div class="muted" style="margin-top:6px">Хук: ${esc(s.hook)}</div>` : ""}
+          ${ex.k_tip ? `<div class="muted" style="margin-top:4px">${esc(ex.k_tip)}</div>` : ""}
+
+          <div class="photos-row">
+            ${photos.map((u, idx) => `
+              <div class="photo-box">
+                <img src="${esc(u)}" data-zoom="1" loading="lazy" alt="Фото ${idx + 1}" />
+                <div class="row-between">
+                  <span class="muted">Фото ${idx + 1}</span>
+                  <button class="btn btn-ghost btn-sm" data-k-dl="${esc(s.id)}" data-idx="${idx}">Скачать</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+
+          <label class="field">
+            <span>Текст шопса (${(s.text || "").length} зн.)</span>
+            <textarea rows="7" data-k-text="${esc(s.id)}" ${canEdit() ? "" : "readonly"}>${esc(s.text)}</textarea>
+          </label>
+
+          <div class="row-gap" style="margin-top:10px">
+            <button class="btn btn-ghost btn-sm" data-k-copy="${esc(s.id)}">Скопировать текст</button>
+            <button class="btn btn-ghost btn-sm" data-k-dlall="${esc(s.id)}">Скачать фото и текст</button>
+            ${canEdit() ? `<button class="btn btn-ghost btn-sm" data-k-save="${esc(s.id)}">Сохранить текст</button>` : ""}
+          </div>
+
+          ${canEdit() ? `
+            <div class="row-gap" style="margin-top:10px">
+              <button class="btn btn-ok btn-sm ${st === "taken" ? "btn-active-ring" : ""}" data-k-st="${esc(s.id)}" data-val="taken">${st === "taken" ? "✓ Забрал" : "Нравится, забираю"}</button>
+              <button class="btn btn-warn btn-sm ${st === "changes" ? "btn-active-ring" : ""}" data-k-st="${esc(s.id)}" data-val="changes">${st === "changes" ? "✓ Правки отправлены" : "Нужны правки"}</button>
+              <button class="btn btn-ok btn-sm ${st === "posted" ? "btn-active-ring" : ""}" data-k-st="${esc(s.id)}" data-val="posted">${st === "posted" ? "✓ Выложено" : "Выложил"}</button>
+              <button class="btn btn-ghost btn-sm" data-k-st="${esc(s.id)}" data-val="review">На проверке</button>
+            </div>
+          ` : ""}
+          ${st === "changes" ? `<div class="work-banner warn"><span class="work-spin"></span><span>Правки у агента, скоро обновит карточку…</span></div>` : ""}
+          ${st === "posted" ? `<div class="work-banner done"><span>✓ Выложено${ex.k_posted_at ? ` ${esc(fmtDt(ex.k_posted_at))}` : ""}${ex.k_status_by ? ` (${esc(ex.k_status_by)})` : ""}</span></div>` : ""}
+
+          <div class="notes-box">
+            ${notes.map(n => `
+              <div class="note-item ${n.done ? "done" : ""} ${n.by_name === "AI-агент" ? "agent" : ""}">
+                <div class="row-between">
+                  <strong>${esc(n.by_name || "Участник")} · ${esc(n.target)}</strong>
+                  <span class="muted">${fmtDt(n.created_at)} ${n.done ? "· учтено" : ""}</span>
+                </div>
+                <div>${esc(n.body)}</div>
+                ${n.asset_url ? `<img src="${esc(n.asset_url)}" data-zoom="1" style="max-height:110px;border-radius:6px;margin-top:6px" />` : ""}
+              </div>
+            `).join("")}
+            ${canEdit() ? `
+              <div class="row-gap" style="margin-top:4px">
+                <input type="text" placeholder="Что поправить: текст, фото, товар…" data-k-note-in="${esc(s.id)}" style="flex:1" />
+                <button class="btn btn-ghost btn-sm" data-k-note-send="${esc(s.id)}">Отправить правку</button>
+              </div>
+            ` : ""}
+          </div>
+        </article>`;
+    }).join("");
+  }
+
+  if ($("k-list")) $("k-list").onclick = async e => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const d = btn.dataset;
+    const id = d.kDl || d.kDlall || d.kCopy || d.kSave || d.kSt || d.kNoteSend;
+    const cur = S.kshops.find(x => x.id === id);
+    if (!cur) return;
+    const photos = Array.isArray(cur.photos) ? cur.photos : [];
+    const base = `Шопс ${cur.n}`;
+    if (d.kDl) { const i = +d.idx; await downloadFile(photos[i], `${base} фото ${i + 1}.jpg`); return; }
+    if (d.kDlall) {
+      toast("Скачиваю фото и текст…");
+      for (let i = 0; i < photos.length; i++) { await downloadFile(photos[i], `${base} фото ${i + 1}.jpg`); await new Promise(r => setTimeout(r, 500)); }
+      const ta = document.querySelector(`[data-k-text="${id}"]`);
+      downloadTextFile(ta ? ta.value : (cur.text || ""), `${base} текст.txt`);
+      return;
+    }
+    if (d.kCopy) { const ta = document.querySelector(`[data-k-text="${id}"]`); await copyText(ta ? ta.value : (cur.text || "")); return; }
+    if (d.kSave) {
+      const text = document.querySelector(`[data-k-text="${id}"]`).value.trim();
+      btn.disabled = true;
+      const { error } = await sb.from("board_shops").update({ text, updated_by: S.me.display_name, updated_at: new Date().toISOString() }).eq("id", id);
+      btn.disabled = false;
+      if (error) toast("Ошибка: " + error.message); else { cur.text = text; renderKostya(); toast("Текст сохранён"); }
+      return;
+    }
+    if (d.kNoteSend || (d.kSt && d.val === "changes")) {
+      const inp = document.querySelector(`[data-k-note-in="${id}"]`);
+      const body = inp ? inp.value.trim() : "";
+      if (body) { try { await addNote(id, "text", body); inp.value = ""; } catch (err) { toast(err.message); return; } }
+      if (d.kNoteSend) return;
+    }
+    if (d.kSt) {
+      const val = d.val;
+      const nowIso = new Date().toISOString();
+      const extra = { ...(cur.extra || {}) };
+      const status = val === "changes" ? "changes" : "review";
+      if (val === "taken" || val === "posted") { extra.k_status = val; extra[`k_${val}_at`] = nowIso; extra.k_status_by = S.me.display_name; }
+      else delete extra.k_status;
+      btn.disabled = true;
+      const { error } = await sb.from("board_shops").update({ status, status_by: S.me.display_name, status_at: nowIso, extra }).eq("id", id);
+      btn.disabled = false;
+      if (error) toast("Ошибка: " + error.message);
+      else { cur.status = status; cur.extra = extra; renderKostya(); toast(`Статус: ${(K_ST[kState(cur)] || [val])[0]}`); }
+    }
   };
 
   // ==================== 2. РОЛИКИ ====================

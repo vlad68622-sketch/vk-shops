@@ -153,6 +153,7 @@ h1, h2, h3 { margin: 0 0 8px; }
 }
 .tab-sec { display: flex; flex-direction: column; gap: 14px; }
 .tab-sec[hidden] { display: none; }
+.auth-wrap[hidden] { display: none; }
 
 .card {
   background: var(--card);

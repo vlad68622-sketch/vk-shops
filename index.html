@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ВК Шопсы — Доска и Статистика</title>
-  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=6" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
 </head>
 <body>
@@ -46,6 +46,7 @@
         </div>
         <nav class="tabs" id="main-tabs">
           <button class="tab active" data-tab="shops">Шопсы <span class="cnt" id="cnt-shops"></span></button>
+          <button class="tab" data-tab="kostya">Шопсы Кости <span class="cnt" id="cnt-kostya"></span></button>
           <button class="tab" data-tab="clips">Ролики <span class="cnt" id="cnt-clips"></span></button>
           <button class="tab" data-tab="products">Товары на выбор <span class="cnt" id="cnt-products"></span></button>
           <button class="tab" data-tab="talk">Темы и чат <span class="cnt" id="cnt-talk"></span></button>
@@ -72,6 +73,22 @@
         </div>
         <div id="shops-dynamics" class="dyn-strip"></div>
         <div id="shops-list" class="cards-col"></div>
+      </section>
+
+      <!-- 1б. ШОПСЫ КОСТИ -->
+      <section id="sec-kostya" class="tab-sec" hidden>
+        <div class="card muted" style="margin-bottom:10px">Шопсы для групп Кости. Агент делает карточку и даёт ссылку на товар в AdBlogger. Костя проверяет: «Нужны правки» (напиши что поправить, агент исправит) или «Нравится, забираю». Потом «Скачать фото и текст», выложить у себя и нажать «Выложил».</div>
+        <div class="sec-bar">
+          <div class="chips" id="k-filters">
+            <button class="chip active" data-f="all">Все</button>
+            <button class="chip" data-f="review">На проверке</button>
+            <button class="chip" data-f="changes">Правки у агента</button>
+            <button class="chip" data-f="taken">Забрал</button>
+            <button class="chip" data-f="posted">Выложил</button>
+          </div>
+          <input id="k-search" class="input-sm" type="search" placeholder="Поиск по товару или группе…" />
+        </div>
+        <div id="k-list" class="cards-col"></div>
       </section>
 
       <!-- 2. РОЛИКИ -->
@@ -341,6 +358,6 @@
     <img id="lightbox-img" src="" alt="" />
   </div>
 
-  <script src="./app.js?v=5"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>
