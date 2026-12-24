@@ -37,6 +37,12 @@
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const isKostya = s => !!(s && s.extra && s.extra.owner === "kostya");
+  // Метка «кто сейчас делает карточку»: extra.agent = claude | ag, extra.agent_task — что именно. Ставит tools/sb_agent.mjs
+  const AGENTS = { claude: ["Claude", "pill-warn"], ag: ["Antigravity", "pill-ok"] };
+  const agentPill = ex => {
+    const a = AGENTS[ex && ex.agent];
+    return a ? `<span class="pill ${a[1]}">Делает ${a[0]}${ex.agent_task ? `: ${esc(ex.agent_task)}` : ""}</span>` : "";
+  };
   const fmt = n => (n == null ? "—" : Number(n).toLocaleString("ru-RU"));
   const fmtDt = iso => {
     if (!iso) return "—";
@@ -380,6 +386,7 @@
             <div class="row-gap">
               <strong>№${esc(s.n)} · ${esc(s.product)}</strong>
               <span class="pill pill-mute">${esc(s.group_name)}</span>
+              ${agentPill(s.extra)}
               ${s.price ? `<span class="muted">${esc(s.price)}</span>` : ""}
               ${s.batch ? `<span class="muted">${esc(s.batch)}</span>` : ""}
             </div>
@@ -563,6 +570,7 @@
             <div class="row-gap">
               <strong>№${esc(s.n)} · ${esc(s.product)}</strong>
               <span class="pill pill-mute">${esc(s.group_name)}</span>
+              ${agentPill(s.extra)}
               ${s.price ? `<span class="muted">${esc(s.price)}</span>` : ""}
               ${s.batch ? `<span class="muted">${esc(s.batch)}</span>` : ""}
             </div>
@@ -773,6 +781,7 @@
             <div class="row-gap">
               <strong>${esc(c.n)} · ${esc(c.title || c.short_name)}</strong>
               <span class="pill pill-mute">${esc(c.group_name)}</span>
+              ${agentPill(c.extra)}
               ${c.price ? `<span class="muted">${c.price} ₽ · ${c.rate || "?"}% · ост. ${c.stock ?? "?"}</span>` : ""}
               ${c.sku ? `<a href="https://www.ozon.ru/product/${esc(c.sku)}/" target="_blank" class="muted">Ozon ${esc(c.sku)}</a>` : ""}
             </div>
