@@ -393,6 +393,7 @@
             <span class="pill ${stCls}">${stLabel}</span>
           </div>
           ${tlHtml}
+          <div class="row-gap" style="margin-top:8px">${abLinks(s.extra, (s.extra || {}).sku, "post")}</div>
           ${s.hook ? `<div class="muted" style="margin-top:6px">Хук: ${esc(s.hook)}</div>` : ""}
 
           <div class="photos-row">
@@ -534,6 +535,22 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
+  // Товар внутри AdBlogger. Адрес общий: открывается в кабинете того, кто нажал, а не в кабинете группы.
+  const AB_ITEM = "https://adblogger.vk.ru/app/ad-products/catalog/";
+  function abLinks(ex, sku, kind = "any") {
+    ex = ex || {};
+    const a = (id, label) => `<a class="btn btn-primary btn-sm" href="${AB_ITEM}${encodeURIComponent(id)}" target="_blank" rel="noopener">${label}</a>`;
+    const post = ex.offerPost, clip = ex.offerClip, one = (kind === "clip" ? clip : kind === "post" ? post : "") || ex.offerId || post || clip;
+    const link = kind === "any" && post && clip ? a(post, "AdBlogger: пост") + a(clip, "AdBlogger: клип")
+      : one && !ex.ab_gone ? a(one, "Товар в AdBlogger") : `<span class="muted">Сейчас этого товара в AdBlogger нет</span>`;
+    return link + (sku ? `<button class="btn btn-ghost btn-sm" data-copy-sku="${esc(sku)}" title="Скопировать артикул для поиска в AdBlogger">Артикул ${esc(sku)}</button>` : "");
+  }
+  document.addEventListener("click", async e => {
+    const b = e.target.closest("[data-copy-sku]"); if (!b) return;
+    try { await navigator.clipboard.writeText(b.dataset.copySku); toast("Артикул скопирован. Вставь его в поиск AdBlogger"); }
+    catch (err) { toast("Не получилось скопировать, артикул: " + b.dataset.copySku); }
+  });
+
   async function copyText(text) {
     try { await navigator.clipboard.writeText(text); toast("Текст скопирован"); }
     catch (err) { toast("Не получилось скопировать, выдели текст вручную"); }
@@ -563,7 +580,6 @@
       const notes = S.notes.filter(n => n.shop_id === s.id);
       const photos = Array.isArray(s.photos) ? s.photos : [];
       const video = ex.video || "";
-      const abUrl = ex.offerId ? `https://adblogger.vk.ru/app/ad-products/catalog/${encodeURIComponent(ex.offerId)}` : "";
       const ozUrl = ex.sku ? `https://ozon.ru/product/${encodeURIComponent(ex.sku)}` : "";
       return `
         <article class="card" data-kshop="${esc(s.id)}">
@@ -578,7 +594,7 @@
             <span class="pill ${stCls}">${stLabel}</span>
           </div>
           <div class="row-gap" style="margin-top:8px">
-            ${abUrl ? `<a class="btn btn-primary btn-sm" href="${esc(abUrl)}" target="_blank" rel="noopener">Товар в AdBlogger</a>` : `<span class="muted">Ссылки на AdBlogger нет</span>`}
+            ${abLinks(ex, ex.sku, video ? "clip" : "post")}
             ${ozUrl ? `<a class="btn btn-ghost btn-sm" href="${esc(ozUrl)}" target="_blank" rel="noopener">Товар на Озоне</a>` : ""}
             ${ex.group_url ? `<a class="btn btn-ghost btn-sm" href="${esc(ex.group_url)}" target="_blank" rel="noopener">Группа</a>` : ""}
           </div>
@@ -803,6 +819,7 @@
             </div>
           </div>
           ${tlHtml}
+          <div class="row-gap" style="margin-top:8px">${abLinks(c.extra, c.sku, "clip")}</div>
           ${c.status === "yes" && !c.video ? `<div class="work-banner working"><span class="work-spin"></span><span>В монтаже (${esc(c.status_by || "команда")}) — агент собирает ролик…</span></div>` : ""}
           ${c.video_status === "approved" ? `<div class="work-banner working"><span class="work-spin"></span><span>Видео одобрено (${esc(c.video_status_by || "команда")}) — загружаем в VK AdBlogger…</span></div>` : ""}
           ${(c.video_status === "submitted" || submittedAt) && !isPub ? `<div class="work-banner done"><span>✓ Подан в VK AdBlogger${appId ? ` · заявка №${esc(appId)}` : ""} (${esc(stM?.status || "на модерации")})</span></div>` : ""}
@@ -931,6 +948,7 @@
           ${p.group_name ? `<div class="muted">Группа: ${esc(p.group_name)}</div>` : ""}
           ${p.idea ? `<div style="font-size:12.5px;margin-top:4px">${esc(p.idea)}</div>` : ""}
         </div>
+        <div class="row-gap">${abLinks(p.extra, p.sku)}</div>
         ${canEdit() ? `
           <div class="row-gap" style="margin-top:auto">
             <button class="btn ${p.status === "yes" ? "btn-ok" : "btn-ghost"} btn-sm" data-prod-st="${esc(p.id)}" data-val="yes">Да</button>
