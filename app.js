@@ -562,6 +562,7 @@
       const ex = s.extra || {};
       const notes = S.notes.filter(n => n.shop_id === s.id);
       const photos = Array.isArray(s.photos) ? s.photos : [];
+      const video = ex.video || "";
       const abUrl = ex.offerId ? `https://adblogger.vk.ru/app/ad-products/catalog/${encodeURIComponent(ex.offerId)}` : "";
       const ozUrl = ex.sku ? `https://ozon.ru/product/${encodeURIComponent(ex.sku)}` : "";
       return `
@@ -584,12 +585,20 @@
           ${s.hook ? `<div class="muted" style="margin-top:6px">Хук: ${esc(s.hook)}</div>` : ""}
           ${ex.k_tip ? `<div class="muted" style="margin-top:4px">${esc(ex.k_tip)}</div>` : ""}
 
+          ${video ? `
+            <video class="clip-video" style="margin-top:10px" controls playsinline preload="metadata" ${photos[0] ? `poster="${esc(photos[0])}"` : ""} src="${esc(video)}"></video>
+            <div class="row-gap" style="margin-top:6px">
+              <button class="btn btn-primary btn-sm" data-k-dlv="${esc(s.id)}">Скачать видео</button>
+              ${ex.video_len ? `<span class="muted">${esc(ex.video_len)}</span>` : ""}
+            </div>
+          ` : ""}
+
           <div class="photos-row">
             ${photos.map((u, idx) => `
               <div class="photo-box">
                 <img src="${esc(u)}" data-zoom="1" loading="lazy" alt="Фото ${idx + 1}" />
                 <div class="row-between">
-                  <span class="muted">Фото ${idx + 1}</span>
+                  <span class="muted">${video ? "Обложка" : `Фото ${idx + 1}`}</span>
                   <button class="btn btn-ghost btn-sm" data-k-dl="${esc(s.id)}" data-idx="${idx}">Скачать</button>
                 </div>
               </div>
@@ -597,13 +606,13 @@
           </div>
 
           <label class="field">
-            <span>Текст шопса (${(s.text || "").length} зн.)</span>
+            <span>${video ? "Подпись к видео" : "Текст шопса"} (${(s.text || "").length} зн.)</span>
             <textarea rows="7" data-k-text="${esc(s.id)}" ${canEdit() ? "" : "readonly"}>${esc(s.text)}</textarea>
           </label>
 
           <div class="row-gap" style="margin-top:10px">
             <button class="btn btn-ghost btn-sm" data-k-copy="${esc(s.id)}">Скопировать текст</button>
-            <button class="btn btn-ghost btn-sm" data-k-dlall="${esc(s.id)}">Скачать фото и текст</button>
+            <button class="btn btn-ghost btn-sm" data-k-dlall="${esc(s.id)}">${video ? "Скачать видео и текст" : "Скачать фото и текст"}</button>
             ${canEdit() ? `<button class="btn btn-ghost btn-sm" data-k-save="${esc(s.id)}">Сохранить текст</button>` : ""}
           </div>
 
@@ -644,15 +653,18 @@
     const btn = e.target.closest("button");
     if (!btn) return;
     const d = btn.dataset;
-    const id = d.kDl || d.kDlall || d.kCopy || d.kSave || d.kSt || d.kNoteSend;
+    const id = d.kDl || d.kDlv || d.kDlall || d.kCopy || d.kSave || d.kSt || d.kNoteSend;
     const cur = S.kshops.find(x => x.id === id);
     if (!cur) return;
     const photos = Array.isArray(cur.photos) ? cur.photos : [];
     const base = `Шопс ${cur.n}`;
+    const video = (cur.extra || {}).video || "";
+    if (d.kDlv) { toast("Скачиваю видео…"); await downloadFile(video, `${base}.mp4`); return; }
     if (d.kDl) { const i = +d.idx; await downloadFile(photos[i], `${base} фото ${i + 1}.jpg`); return; }
     if (d.kDlall) {
-      toast("Скачиваю фото и текст…");
-      for (let i = 0; i < photos.length; i++) { await downloadFile(photos[i], `${base} фото ${i + 1}.jpg`); await new Promise(r => setTimeout(r, 500)); }
+      toast(video ? "Скачиваю видео и текст…" : "Скачиваю фото и текст…");
+      if (video) { await downloadFile(video, `${base}.mp4`); await new Promise(r => setTimeout(r, 500)); }
+      for (let i = 0; i < photos.length; i++) { await downloadFile(photos[i], video ? `${base} обложка.jpg` : `${base} фото ${i + 1}.jpg`); await new Promise(r => setTimeout(r, 500)); }
       const ta = document.querySelector(`[data-k-text="${id}"]`);
       downloadTextFile(ta ? ta.value : (cur.text || ""), `${base} текст.txt`);
       return;
