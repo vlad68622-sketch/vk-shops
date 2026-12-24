@@ -31,7 +31,9 @@
     statsMetric: "clicks",
     statsSortBy: "clicks",
     statsSortDir: "desc",
-    rtChannel: null,
+    liveOk: new Set(), // таблицы, изменения которых приходят сами
+    drafts: {},        // то, что человек печатает и ещё не сохранил
+    renderLater: false,
   };
 
   const $ = id => document.getElementById(id);
@@ -134,6 +136,105 @@
     toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
   }
 
+  // ---- Связь: точка в шапке показывает, видит ли доска базу ----
+  function setLive(ok, why = "") {
+    const dot = $("rt-dot"); if (!dot) return;
+    dot.classList.toggle("off", !ok);
+    dot.title = !ok ? `Нет связи: ${why || "пробую ещё раз"}` : S.liveOk.size < LIVE_TABLES.length ? "Доска проверяет базу раз в 45 секунд" : "Доска обновляется сама";
+  }
+
+  // ---- Запись в базу. Если база ничего не изменила, это ошибка, а не «сохранено» ----
+  async function writeRow(table, id, patch) {
+    const { data, error } = await sb.from(table).update(patch).eq("id", id).select("id");
+    if (error) throw new Error(/fetch/i.test(error.message) ? "нет связи, попробуй ещё раз" : error.message);
+    if (!data || !data.length) throw new Error("запись не прошла, обнови страницу и войди заново");
+  }
+
+  // ---- Черновики: доска перерисовывается сама, а недописанное остаётся на месте ----
+  const TEXT_FIELDS = {
+    "data-k-text": { table: "board_shops", col: "text", list: () => S.kshops },
+    "data-shop-text": { table: "board_shops", col: "text", list: () => S.shops },
+    "data-clip-script": { table: "board_clips", col: "script", list: () => S.clips },
+  };
+  const DRAFT_ATTRS = [...Object.keys(TEXT_FIELDS), "data-k-note-in", "data-note-in", "data-cnote-in", "data-prod-cm"];
+  const DRAFT_SEL = DRAFT_ATTRS.map(a => `[${a}]`).join(",");
+  const DRAFT_STORE = "vk-shops-drafts";
+  const lf = v => String(v ?? "").replace(/\r\n?/g, "\n");
+  const draftKey = el => { const a = DRAFT_ATTRS.find(x => el.hasAttribute && el.hasAttribute(x)); return a ? `[${a}="${el.getAttribute(a)}"]` : ""; };
+  const saveDrafts = () => { try { localStorage.setItem(DRAFT_STORE, JSON.stringify(S.drafts)); } catch (e) { /* память браузера закрыта */ } };
+  function dropDraft(el) { const k = draftKey(el); if (k && k in S.drafts) { delete S.drafts[k]; saveDrafts(); } }
+  document.addEventListener("input", e => {
+    const k = draftKey(e.target); if (!k) return;
+    if (lf(e.target.value) === lf(e.target.defaultValue)) delete S.drafts[k];
+    else S.drafts[k] = { v: e.target.value, base: lf(e.target.defaultValue) };
+    saveDrafts();
+  });
+  // После перезагрузки страницы возвращаем только то, что писалось поверх нынешнего текста
+  function restoreStoredDrafts() {
+    try { S.drafts = JSON.parse(localStorage.getItem(DRAFT_STORE) || "{}") || {}; } catch (e) { S.drafts = {}; }
+    const txt = {};
+    for (const [attr, f] of Object.entries(TEXT_FIELDS)) for (const r of f.list()) txt[`[${attr}="${r.id}"]`] = lf(r[f.col]);
+    for (const k of Object.keys(S.drafts)) if (k in txt && txt[k] !== S.drafts[k].base) delete S.drafts[k];
+    saveDrafts();
+  }
+  function keepDrafts(render) {
+    const a = document.activeElement, ak = a && draftKey(a);
+    const focus = ak ? { k: ak, s: a.selectionStart, e: a.selectionEnd, top: a.scrollTop } : null;
+    const vids = [...document.querySelectorAll("video")].filter(v => v.currentTime > 0).map(v => [v.getAttribute("src"), v.currentTime]);
+    render();
+    for (const [k, d] of Object.entries(S.drafts)) { const el = document.querySelector(k); if (el) el.value = d.v; }
+    if (focus) {
+      const el = document.querySelector(focus.k);
+      if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); try { el.setSelectionRange(focus.s, focus.e); } catch (e) { /* поле без курсора */ } el.scrollTop = focus.top; }
+    }
+    for (const [src, t] of vids) {
+      const v = [...document.querySelectorAll("video")].find(x => x.getAttribute("src") === src);
+      if (v && v.currentTime === 0) { if (v.readyState > 0) v.currentTime = t; else v.addEventListener("loadedmetadata", () => { v.currentTime = t; }, { once: true }); }
+    }
+  }
+  // Пока человек печатает или смотрит ролик, доска у него под руками не перерисовывается
+  const videoPlaying = () => [...document.querySelectorAll("video")].some(v => !v.paused && !v.ended);
+  const typing = () => { const a = document.activeElement, k = a && draftKey(a); return !!k && (k in S.drafts || a.tagName === "TEXTAREA"); };
+  const busy = () => videoPlaying() || typing();
+  const renderPending = () => { if (S.renderLater && !busy()) { S.renderLater = false; renderHeader(); renderCurrentTab(); } };
+  for (const ev of ["pause", "ended"]) document.addEventListener(ev, () => setTimeout(renderPending, 300), true);
+  document.addEventListener("focusout", () => setTimeout(renderPending, 600)); // пауза, чтобы не съесть нажатие на кнопку
+
+  // Сохранить текст карточки. loud = человек сам нажал «Сохранить»
+  async function saveText(el, loud = false) {
+    const attr = Object.keys(TEXT_FIELDS).find(a => el && el.hasAttribute(a));
+    if (!attr || !canEdit()) return true;
+    const f = TEXT_FIELDS[attr], id = el.getAttribute(attr), cur = f.list().find(x => x.id === id);
+    if (!cur) return true;
+    const text = el.value.trim();
+    if (lf(text) === lf(cur[f.col]).trim()) { dropDraft(el); if (loud) toast("Текст уже сохранён"); return true; }
+    if (!text && !loud) return true; // случайно стёртое само не сохраняется
+    const was = cur[f.col];
+    cur[f.col] = text;
+    try { await writeRow(f.table, id, { [f.col]: text, updated_by: S.me.display_name, updated_at: new Date().toISOString() }); }
+    catch (err) { cur[f.col] = was; toast(`Текст не сохранился: ${err.message}. Он остался на экране`); return false; }
+    const now = document.querySelector(draftKey(el));
+    if (!now || now.value.trim() === text) dropDraft(el);
+    toast("Текст сохранён");
+    return true;
+  }
+  // Ушёл из поля: текст сохраняется сам. Свернул браузер: тоже
+  document.addEventListener("change", e => { if (e.target.matches && e.target.matches(Object.keys(TEXT_FIELDS).map(a => `[${a}]`).join(","))) saveText(e.target); });
+  const saveAllTexts = () => { for (const k of Object.keys(S.drafts)) { const el = document.querySelector(k); if (el) saveText(el); } };
+  // Перед любой кнопкой карточки: сохранить её текст и отправить дописанную, но не отправленную правку
+  async function flushCard(id, textAttr, noteAttr, noteShop, noteTarget) {
+    const ta = document.querySelector(`[${textAttr}="${id}"]`);
+    if (ta && !(await saveText(ta))) throw new Error("сначала не сохранился текст, нажми ещё раз");
+    const inp = document.querySelector(`[${noteAttr}="${id}"]`), body = inp ? inp.value.trim() : "";
+    if (body) { await addNote(noteShop, noteTarget, body); inp.value = ""; dropDraft(inp); }
+  }
+  // Enter в строке правки отправляет её
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Enter" || e.isComposing || !e.target.matches || !e.target.matches("[data-k-note-in],[data-note-in],[data-cnote-in]")) return;
+    e.preventDefault();
+    const b = e.target.parentElement.querySelector("button"); if (b) b.click();
+  });
+
   function normalizeEmail(raw) {
     const s = String(raw || "").trim().toLowerCase();
     return s.includes("@") ? s : `${s}@vk-shops.local`;
@@ -168,7 +269,7 @@
   };
 
   $("logout-btn").onclick = async () => {
-    if (S.rtChannel) sb.removeChannel(S.rtChannel);
+    sb.removeAllChannels(); S.liveOk.clear();
     await sb.auth.signOut();
     S.session = null; S.me = null;
     $("app-view").hidden = true;
@@ -179,11 +280,13 @@
     if (!session) {
       $("app-view").hidden = true;
       $("auth-view").hidden = false;
+      $("login-err").hidden = true;
       return;
     }
     S.session = session;
-    const { data: member, error } = await sb.from("members").select("*").eq("user_id", session.user.id).single();
-    if (error || !member) {
+    const { data: member, error } = await sb.from("members").select("*").eq("user_id", session.user.id).maybeSingle();
+    if (error) { waitForNet(); return; }
+    if (!member) {
       $("login-err").textContent = "Ваш аккаунт не добавлен в список участников. Попросите Влада выдать доступ.";
       $("login-err").hidden = false;
       await sb.auth.signOut();
@@ -195,66 +298,115 @@
     $("add-clip-btn").hidden = !canEdit();
     $("prod-done-btn").hidden = !canEdit();
     $("auth-view").hidden = true;
+    $("login-err").hidden = true;
     $("app-view").hidden = false;
 
-    await loadAll();
+    await loadAll(true);
     setupRealtime();
   }
+  // Нет интернета при открытии: ждём и пробуем снова, пароль заново не спрашиваем
+  function waitForNet() {
+    $("app-view").hidden = true;
+    $("auth-view").hidden = false;
+    $("login-err").textContent = "Нет связи с доской, пробую ещё раз. Входить заново не нужно.";
+    $("login-err").hidden = false;
+    setTimeout(start, 4000);
+  }
 
-  async function loadAll() {
-    const [sh, cl, pr, no, tk, me, ss, sn] = await Promise.all([
-      sb.from("board_shops").select("*").order("sort_order", { ascending: true }),
-      sb.from("board_clips").select("*").order("sort_order", { ascending: true }),
-      sb.from("board_products").select("*").order("round", { ascending: false }).order("id", { ascending: true }),
-      sb.from("board_notes").select("*").order("created_at", { ascending: true }),
-      sb.from("board_talk").select("*").order("created_at", { ascending: true }),
-      sb.from("board_meta").select("*"),
-      sb.from("stats_shops").select("*").order("clicks", { ascending: false }),
-      sb.from("stats_snapshots").select("*").order("at", { ascending: true }).limit(200),
-    ]);
-    const allShops = sh.data || [];
-    S.kshops = allShops.filter(isKostya);
-    S.shops = allShops.filter(s => !isKostya(s));
-    S.clips = cl.data || [];
-    S.products = pr.data || [];
-    S.notes = no.data || [];
-    S.talk = tk.data || [];
-    S.meta = Object.fromEntries((me.data || []).map(x => [x.id, x.data || {}]));
-    S.statsShops = ss.data || [];
-    S.statsSnaps = sn.data || [];
-
-    if (isAdmin()) await loadAdminData();
+  // В старых карточках вместо имени остался код с прежней доски
+  const OLD_IDS = { u_DfrTVxWCfJsCUlerM1UpPg: "Костя" };
+  const noCodes = rows => rows.map(r => { ["status_by", "video_status_by"].forEach(k => { if (/^u_/.test(r[k] || "")) r[k] = OLD_IDS[r[k]] || ""; }); return r; });
+  // Каждая таблица загружается отдельно: изменилась одна, её одну и перечитываем
+  const LOADERS = {
+    board_shops: [() => sb.from("board_shops").select("*").order("sort_order", { ascending: true }), d => { S.kshops = d.filter(isKostya); S.shops = d.filter(s => !isKostya(s)); }],
+    board_clips: [() => sb.from("board_clips").select("*").order("sort_order", { ascending: true }), d => { S.clips = noCodes(d); }],
+    board_products: [() => sb.from("board_products").select("*").order("round", { ascending: false }).order("id", { ascending: true }), d => { S.products = noCodes(d); }],
+    board_notes: [() => sb.from("board_notes").select("*").order("created_at", { ascending: true }), d => { S.notes = d; }],
+    board_talk: [() => sb.from("board_talk").select("*").order("created_at", { ascending: true }), d => { S.talk = d; }],
+    board_meta: [() => sb.from("board_meta").select("*"), d => { S.meta = Object.fromEntries(d.map(x => [x.id, x.data || {}])); }],
+    stats_shops: [() => sb.from("stats_shops").select("*").order("clicks", { ascending: false }), d => { S.statsShops = d; }],
+    stats_snapshots: [() => sb.from("stats_snapshots").select("*").order("at", { ascending: false }).limit(200), d => { S.statsSnaps = d.reverse(); }], // последние 200, по порядку
+  };
+  let retryTimer = null;
+  const turns = {}, seen = {}, retry = { tables: new Set(), first: false };
+  async function loadAll(first = false, only = null) {
+    const names = Object.keys(LOADERS).filter(t => !only || only.includes(t));
+    const mine = names.map(t => (turns[t] = (turns[t] || 0) + 1));
+    const res = await Promise.all(names.map(t => LOADERS[t][0]()));
+    const bad = res.find(r => r.error), shops = res[names.indexOf("board_shops")];
+    if (bad || (shops && !(shops.data || []).length)) { // связь пропала: оставляем то, что было на экране
+      setLive(false, bad ? bad.error.message : "база не отдала карточки");
+      (only || [...names, "activity_log"]).forEach(t => retry.tables.add(t));
+      retry.first = retry.first || first;
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        const tables = [...retry.tables], was = retry.first;
+        retry.tables.clear(); retry.first = false;
+        loadAll(was, tables);
+      }, 5000);
+      return;
+    }
+    setLive(true);
+    let changed = first;
+    names.forEach((t, k) => {
+      if (turns[t] !== mine[k]) return; // опоздавший старый ответ не затирает новый
+      const raw = JSON.stringify(res[k].data || []);
+      if (raw === seen[t]) return; // в базе всё то же: экран не трогаем
+      seen[t] = raw; changed = true;
+      LOADERS[t][1](res[k].data || []);
+    });
+    if (first) restoreStoredDrafts();
+    if (isAdmin() && (!only || only.includes("activity_log"))) { await loadAdminData(); changed = changed || S.tab === "access"; }
+    if (!changed) return;
     renderHeader();
+    if (!first && busy()) { S.renderLater = true; return; }
     renderCurrentTab();
   }
 
   async function loadAdminData() {
     const [mb, lg] = await Promise.all([
       sb.from("members").select("*").order("created_at", { ascending: true }),
-      sb.from("activity_log").select("*").order("id", { ascending: false }).limit(50),
+      sb.from("activity_log").select("id,created_at,actor_name,action,summary,processed").order("id", { ascending: false }).limit(50),
     ]);
-    S.members = mb.data || [];
-    S.logs = lg.data || [];
+    if (mb.data) S.members = mb.data;
+    if (lg.data) S.logs = lg.data;
   }
 
-  function setupRealtime() {
-    if (S.rtChannel) sb.removeChannel(S.rtChannel);
-    const reloadDebounced = (() => {
-      let t = null;
-      return () => { clearTimeout(t); t = setTimeout(loadAll, 500); };
-    })();
-    S.rtChannel = sb.channel("vk-shops-live")
-      .on("postgres_changes", { event: "*", schema: "public", table: "board_shops" }, reloadDebounced)
-      .on("postgres_changes", { event: "*", schema: "public", table: "board_clips" }, reloadDebounced)
-      .on("postgres_changes", { event: "*", schema: "public", table: "board_products" }, reloadDebounced)
-      .on("postgres_changes", { event: "*", schema: "public", table: "board_notes" }, reloadDebounced)
-      .on("postgres_changes", { event: "*", schema: "public", table: "board_talk" }, reloadDebounced)
-      .on("postgres_changes", { event: "*", schema: "public", table: "board_meta" }, reloadDebounced)
-      .on("postgres_changes", { event: "*", schema: "public", table: "activity_log" }, reloadDebounced)
-      .on("postgres_changes", { event: "*", schema: "public", table: "stats_shops" }, reloadDebounced)
-      .on("postgres_changes", { event: "*", schema: "public", table: "stats_snapshots" }, reloadDebounced)
-      .subscribe();
+  // Живое обновление. У каждой таблицы свой канал: если одну база не отдаёт, остальные работают
+  const LIVE_TABLES = ["board_shops", "board_clips", "board_products", "board_notes", "board_talk", "board_meta", "activity_log"];
+  async function setupRealtime() {
+    if (sb.getChannels().length) await sb.removeAllChannels(); // пустой вызов закрыл бы новое соединение
+    let t = null;
+    const dirty = new Set();
+    const reload = tables => { tables.forEach(x => dirty.add(x)); clearTimeout(t); t = setTimeout(() => { const l = [...dirty]; dirty.clear(); loadAll(false, l); }, 500); };
+    // Сразу после входа и раз в час база подписывает страницу заново. Что изменилось за эти секунды, она не присылает: догружаем сами
+    let c = null;
+    const catchUp = () => { clearTimeout(c); c = setTimeout(() => reload(LIVE_TABLES), 1500); };
+    for (const table of LIVE_TABLES) {
+      sb.channel(`live-${table}`)
+        .on("postgres_changes", { event: "*", schema: "public", table }, () => reload([table]))
+        .on("system", {}, m => { if (m.status === "ok") { S.liveOk.add(table); catchUp(); } else S.liveOk.delete(table); setLive(true); })
+        .subscribe(st => {
+          if (st === "SUBSCRIBED") return;
+          S.liveOk.delete(table); setLive(false, "переподключаюсь");
+        });
+    }
   }
+  // Если база не присылает изменения сама, раз в 45 секунд спрашиваем её
+  setInterval(() => { if (S.me && !document.hidden && S.liveOk.size < LIVE_TABLES.length) loadAll(false, LIVE_TABLES); }, 45_000);
+  // Статистику база вживую не отдаёт: раз в минуту смотрим, нет ли свежего снимка
+  const lastSnap = () => (S.statsSnaps.length ? S.statsSnaps[S.statsSnaps.length - 1].at : "");
+  async function checkStats() {
+    if (!S.me || document.hidden) return;
+    if (!S.statsSnaps.length) return loadAll(false, ["stats_shops", "stats_snapshots"]);
+    const { data } = await sb.from("stats_snapshots").select("*").gt("at", lastSnap()).order("at", { ascending: true });
+    const fresh = (data || []).filter(x => !S.statsSnaps.some(y => y.id === x.id));
+    if (!fresh.length) return;
+    S.statsSnaps = [...S.statsSnaps, ...fresh].slice(-200);
+    delete seen.stats_shops; // снимок новый: показать в любом случае
+    await loadAll(false, ["stats_shops"]);
+  }
+  setInterval(checkStats, 60_000);
 
   function renderHeader() {
     $("cnt-shops").textContent = S.shops.length;
@@ -282,7 +434,8 @@
     renderCurrentTab();
   };
 
-  function renderCurrentTab() {
+  function renderCurrentTab() { keepDrafts(renderTab); }
+  function renderTab() {
     if (S.tab === "shops") renderShops();
     else if (S.tab === "kostya") renderKostya();
     else if (S.tab === "clips") renderClips();
@@ -319,9 +472,9 @@
     const c = e.target.closest(".chip"); if (!c) return;
     S.shopFilter = c.dataset.f;
     $("shop-filters").querySelectorAll(".chip").forEach(x => x.classList.toggle("active", x === c));
-    renderShops();
+    renderCurrentTab();
   };
-  $("shop-search").oninput = e => { S.shopSearch = e.target.value.trim().toLowerCase(); renderShops(); };
+  $("shop-search").oninput = e => { S.shopSearch = e.target.value.trim().toLowerCase(); renderCurrentTab(); };
 
   function renderShops() {
     const list = S.shops.filter(s => {
@@ -452,36 +605,27 @@
     const saveBtn = e.target.closest("[data-save-shop]");
     if (saveBtn) {
       const id = saveBtn.dataset.saveShop;
-      const text = document.querySelector(`[data-shop-text="${id}"]`).value.trim();
       saveBtn.disabled = true;
-      const { error } = await sb.from("board_shops").update({ text, updated_by: S.me.display_name, updated_at: new Date().toISOString() }).eq("id", id);
+      await saveText(document.querySelector(`[data-shop-text="${id}"]`), true);
       saveBtn.disabled = false;
-      if (error) toast("Ошибка: " + error.message);
-      else {
-        const cur = S.shops.find(x => x.id === id);
-        if (cur) { cur.text = text; cur.updated_by = S.me.display_name; }
-        renderShops();
-        toast("Текст шопса сохранён");
-      }
       return;
     }
     const stBtn = e.target.closest("[data-shop-st]");
     if (stBtn) {
       const id = stBtn.dataset.shopSt, status = stBtn.dataset.val;
-      const cur = S.shops.find(x => x.id === id);
-      const nowIso = new Date().toISOString();
-      const nextExtra = { ...(cur?.extra || {}) };
-      if (status === "approved") nextExtra.approved_at = nowIso;
-      if (status === "submitted") nextExtra.submitted_at = nowIso;
       stBtn.disabled = true;
-      const { error } = await sb.from("board_shops").update({ status, status_by: S.me.display_name, status_at: nowIso, extra: nextExtra }).eq("id", id);
-      stBtn.disabled = false;
-      if (error) toast("Ошибка: " + error.message);
-      else {
+      try {
+        await flushCard(id, "data-shop-text", "data-note-in", id, "text");
+        const cur = S.shops.find(x => x.id === id);
+        const nowIso = new Date().toISOString();
+        const nextExtra = { ...(cur?.extra || {}) };
+        if (status === "approved") nextExtra.approved_at = nowIso;
+        if (status === "submitted") nextExtra.submitted_at = nowIso;
+        await writeRow("board_shops", id, { status, status_by: S.me.display_name, status_at: nowIso, extra: nextExtra });
         if (cur) { cur.status = status; cur.status_by = S.me.display_name; cur.status_at = nowIso; cur.extra = nextExtra; }
-        renderShops();
+        renderCurrentTab();
         toast(`Статус изменён: ${SHOP_ST[status]?.[0] || status}`);
-      }
+      } catch (err) { stBtn.disabled = false; toast("Не получилось: " + err.message); }
       return;
     }
     const noteBtn = e.target.closest("[data-note-send]");
@@ -491,7 +635,7 @@
       const body = inp.value.trim();
       if (!body) return;
       noteBtn.disabled = true;
-      try { await addNote(id, "text", body); inp.value = ""; } catch (err) { toast(err.message); }
+      try { await addNote(id, "text", body); inp.value = ""; dropDraft(inp); } catch (err) { toast("Не отправилось: " + err.message); }
       noteBtn.disabled = false;
     }
   };
@@ -560,9 +704,9 @@
     const c = e.target.closest(".chip"); if (!c) return;
     S.kFilter = c.dataset.f;
     $("k-filters").querySelectorAll(".chip").forEach(x => x.classList.toggle("active", x === c));
-    renderKostya();
+    renderCurrentTab();
   };
-  if ($("k-search")) $("k-search").oninput = e => { S.kSearch = e.target.value.trim().toLowerCase(); renderKostya(); };
+  if ($("k-search")) $("k-search").oninput = e => { S.kSearch = e.target.value.trim().toLowerCase(); renderCurrentTab(); };
 
   function renderKostya() {
     const el = $("k-list");
@@ -687,31 +831,32 @@
     }
     if (d.kCopy) { const ta = document.querySelector(`[data-k-text="${id}"]`); await copyText(ta ? ta.value : (cur.text || "")); return; }
     if (d.kSave) {
-      const text = document.querySelector(`[data-k-text="${id}"]`).value.trim();
       btn.disabled = true;
-      const { error } = await sb.from("board_shops").update({ text, updated_by: S.me.display_name, updated_at: new Date().toISOString() }).eq("id", id);
+      await saveText(document.querySelector(`[data-k-text="${id}"]`), true);
       btn.disabled = false;
-      if (error) toast("Ошибка: " + error.message); else { cur.text = text; renderKostya(); toast("Текст сохранён"); }
       return;
     }
-    if (d.kNoteSend || (d.kSt && d.val === "changes")) {
-      const inp = document.querySelector(`[data-k-note-in="${id}"]`);
-      const body = inp ? inp.value.trim() : "";
-      if (body) { try { await addNote(id, "text", body); inp.value = ""; } catch (err) { toast(err.message); return; } }
+    if (d.kNoteSend || d.kSt) {
+      btn.disabled = true;
+      try { await flushCard(id, "data-k-text", "data-k-note-in", id, "text"); }
+      catch (err) { btn.disabled = false; toast("Не отправилось: " + err.message); return; }
+      btn.disabled = false;
       if (d.kNoteSend) return;
     }
     if (d.kSt) {
       const val = d.val;
       const nowIso = new Date().toISOString();
-      const extra = { ...(cur.extra || {}) };
+      const extra = { ...((S.kshops.find(x => x.id === id) || cur).extra || {}) };
       const status = val === "changes" ? "changes" : "review";
       if (val === "taken" || val === "posted") { extra.k_status = val; extra[`k_${val}_at`] = nowIso; extra.k_status_by = S.me.display_name; }
       else delete extra.k_status;
       btn.disabled = true;
-      const { error } = await sb.from("board_shops").update({ status, status_by: S.me.display_name, status_at: nowIso, extra }).eq("id", id);
-      btn.disabled = false;
-      if (error) toast("Ошибка: " + error.message);
-      else { cur.status = status; cur.extra = extra; renderKostya(); toast(`Статус: ${(K_ST[kState(cur)] || [val])[0]}`); }
+      try {
+        await writeRow("board_shops", id, { status, status_by: S.me.display_name, status_at: nowIso, extra });
+        const now = S.kshops.find(x => x.id === id) || cur;
+        now.status = status; now.extra = extra;
+        renderCurrentTab(); toast(`Статус: ${(K_ST[kState(now)] || [val])[0]}`);
+      } catch (err) { btn.disabled = false; toast("Не получилось: " + err.message); }
     }
   };
 
@@ -723,9 +868,9 @@
     const c = e.target.closest(".chip"); if (!c) return;
     S.clipFilter = c.dataset.f;
     $("clip-filters").querySelectorAll(".chip").forEach(x => x.classList.toggle("active", x === c));
-    renderClips();
+    renderCurrentTab();
   };
-  $("clip-search").oninput = e => { S.clipSearch = e.target.value.trim().toLowerCase(); renderClips(); };
+  $("clip-search").oninput = e => { S.clipSearch = e.target.value.trim().toLowerCase(); renderCurrentTab(); };
   $("add-clip-btn").onclick = () => { $("new-clip-box").hidden = !$("new-clip-box").hidden; };
   $("nc-cancel").onclick = () => { $("new-clip-box").hidden = true; };
   $("nc-save").onclick = async () => {
@@ -876,36 +1021,40 @@
     const sv = e.target.closest("[data-save-clip]");
     if (sv) {
       const id = sv.dataset.saveClip;
-      const script = document.querySelector(`[data-clip-script="${id}"]`).value.trim();
       sv.disabled = true;
-      const { error } = await sb.from("board_clips").update({ script, updated_by: S.me.display_name, updated_at: new Date().toISOString() }).eq("id", id);
+      await saveText(document.querySelector(`[data-clip-script="${id}"]`), true);
       sv.disabled = false;
-      toast(error ? error.message : "Сценарий сохранён");
       return;
     }
     const cst = e.target.closest("[data-clip-st]");
     if (cst) {
       const id = cst.dataset.clipSt, status = cst.dataset.val;
-      const cur = S.clips.find(x => x.id === id);
-      const nowIso = new Date().toISOString();
-      const nextExtra = { ...(cur?.extra || {}) };
-      if (status === "yes") nextExtra.in_montage_at = nowIso;
-      const { error } = await sb.from("board_clips").update({ status, status_by: S.me.display_name, status_at: nowIso, extra: nextExtra }).eq("id", id);
-      if (!error && cur) { cur.status = status; cur.status_by = S.me.display_name; cur.status_at = nowIso; cur.extra = nextExtra; renderClips(); }
-      toast(error ? error.message : "Статус ролика обновлён");
+      try {
+        await flushCard(id, "data-clip-script", "data-cnote-in", `clip:${id}`, "script");
+        const cur = S.clips.find(x => x.id === id);
+        const nowIso = new Date().toISOString();
+        const nextExtra = { ...(cur?.extra || {}) };
+        if (status === "yes") nextExtra.in_montage_at = nowIso;
+        await writeRow("board_clips", id, { status, status_by: S.me.display_name, status_at: nowIso, extra: nextExtra });
+        if (cur) { cur.status = status; cur.status_by = S.me.display_name; cur.status_at = nowIso; cur.extra = nextExtra; }
+        renderCurrentTab(); toast("Статус ролика обновлён");
+      } catch (err) { toast("Не получилось: " + err.message); }
       return;
     }
     const vst = e.target.closest("[data-clip-vst]");
     if (vst) {
       const id = vst.dataset.clipVst, video_status = vst.dataset.val;
-      const cur = S.clips.find(x => x.id === id);
-      const nowIso = new Date().toISOString();
-      const nextExtra = { ...(cur?.extra || {}) };
-      if (video_status === "approved") nextExtra.video_approved_at = nowIso;
-      if (video_status === "submitted") nextExtra.submitted_at = nowIso;
-      const { error } = await sb.from("board_clips").update({ video_status, video_status_by: S.me.display_name, video_status_at: nowIso, extra: nextExtra }).eq("id", id);
-      if (!error && cur) { cur.video_status = video_status; cur.video_status_by = S.me.display_name; cur.video_status_at = nowIso; cur.extra = nextExtra; renderClips(); }
-      toast(error ? error.message : "Статус видео обновлён");
+      try {
+        await flushCard(id, "data-clip-script", "data-cnote-in", `clip:${id}`, "video");
+        const cur = S.clips.find(x => x.id === id);
+        const nowIso = new Date().toISOString();
+        const nextExtra = { ...(cur?.extra || {}) };
+        if (video_status === "approved") nextExtra.video_approved_at = nowIso;
+        if (video_status === "submitted") nextExtra.submitted_at = nowIso;
+        await writeRow("board_clips", id, { video_status, video_status_by: S.me.display_name, video_status_at: nowIso, extra: nextExtra });
+        if (cur) { cur.video_status = video_status; cur.video_status_by = S.me.display_name; cur.video_status_at = nowIso; cur.extra = nextExtra; }
+        renderCurrentTab(); toast("Статус видео обновлён");
+      } catch (err) { toast("Не получилось: " + err.message); }
       return;
     }
     const nb = e.target.closest("[data-cnote-send]");
@@ -914,7 +1063,7 @@
       const inp = document.querySelector(`[data-cnote-in="${id}"]`);
       const body = inp.value.trim(); if (!body) return;
       nb.disabled = true;
-      try { await addNote(`clip:${id}`, target, body); inp.value = ""; } catch (err) { toast(err.message); }
+      try { await addNote(`clip:${id}`, target, body); inp.value = ""; dropDraft(inp); } catch (err) { toast("Не отправилось: " + err.message); }
       nb.disabled = false;
     }
   };
@@ -924,7 +1073,7 @@
     const c = e.target.closest(".chip"); if (!c) return;
     S.prodFilter = c.dataset.f;
     $("prod-filters").querySelectorAll(".chip").forEach(x => x.classList.toggle("active", x === c));
-    renderProducts();
+    renderCurrentTab();
   };
   $("prod-done-btn").onclick = async () => {
     const prev = S.meta.products || {};
@@ -963,13 +1112,20 @@
   $("products-grid").onclick = async e => {
     const b = e.target.closest("[data-prod-st]"); if (!b) return;
     const id = b.dataset.prodSt, status = b.dataset.val;
-    const { error } = await sb.from("board_products").update({ status, status_by: S.me.display_name, status_at: new Date().toISOString() }).eq("id", id);
-    toast(error ? error.message : `Товар отмечен: ${status === "yes" ? "Да" : "Нет"}`);
+    try {
+      await writeRow("board_products", id, { status, status_by: S.me.display_name, status_at: new Date().toISOString() });
+      const cur = S.products.find(x => x.id === id); if (cur) cur.status = status;
+      renderCurrentTab(); toast(`Товар отмечен: ${status === "yes" ? "Да" : "Нет"}`);
+    } catch (err) { toast("Не получилось: " + err.message); }
   };
   $("products-grid").onchange = async e => {
     const inp = e.target.closest("[data-prod-cm]"); if (!inp) return;
-    await sb.from("board_products").update({ comment: inp.value.trim(), comment_by: S.me.display_name }).eq("id", inp.dataset.prodCm);
-    toast("Комментарий сохранён");
+    try {
+      const comment = inp.value.trim();
+      await writeRow("board_products", inp.dataset.prodCm, { comment, comment_by: S.me.display_name });
+      const cur = S.products.find(x => x.id === inp.dataset.prodCm); if (cur) cur.comment = comment;
+      dropDraft(inp); toast("Комментарий сохранён");
+    } catch (err) { toast("Комментарий не сохранился: " + err.message); }
   };
 
   // ==================== 4. ТЕМЫ И ЧАТ ====================
@@ -1011,21 +1167,30 @@
   const signed = v => (v > 0 ? "+" : "") + fmt(v);
 
   $("stats-refresh-btn").onclick = async () => {
+    if (!canEdit()) { toast("Обновлять цифры может редактор"); return; }
     const btn = $("stats-refresh-btn");
     const prevTxt = btn.textContent;
     btn.disabled = true;
     btn.textContent = "Обновляю…";
     try {
-      if (canEdit()) {
-        await sb.from("board_meta").upsert({
-          id: "stats_refresh_req",
-          data: { requested_at: Date.now(), by: S.me.display_name },
-          updated_by: S.me.display_name,
-          updated_at: new Date().toISOString(),
-        });
-      }
-      await loadAll();
-      toast("Запросил свежие цифры из AdBlogger — обновятся автоматически за ~20–30 с");
+      const { error } = await sb.from("board_meta").upsert({
+        id: "stats_refresh_req",
+        data: { requested_at: Date.now(), by: S.me.display_name },
+        updated_by: S.me.display_name,
+        updated_at: new Date().toISOString(),
+      });
+      if (error) throw error;
+      toast("Запросил свежие цифры. Появятся сами, это до минуты");
+      const was = lastSnap();
+      (async () => {
+        for (let i = 0; i < 22; i++) {
+          await new Promise(r => setTimeout(r, 4000));
+          if (document.hidden) { i--; continue; }
+          await checkStats();
+          if (lastSnap() !== was) { toast("Цифры обновились"); return; }
+        }
+        toast("Мак сейчас не отвечает. Цифры обновятся, когда он включится");
+      })();
     } catch (err) {
       toast("Ошибка обновления: " + (err?.message || err));
     } finally {
@@ -1132,7 +1297,7 @@
         ? `Быстрее всех растёт <b>${esc(topGrow.product)}</b> (${esc(topGrow.group)}): <b class="ss-up">${esc(signed(topGrow.d))}</b>.`
         : `Новых кликов за это время нет.`);
     $("stats-updated").textContent = last
-      ? `Обновлено ${fmtWhenShort(last.at)} МСК (срез #${S.statsSnaps.length}). Обновление каждые 4 часа.`
+      ? `Обновлено ${fmtWhenShort(last.at)} МСК. Цифры обновляются сами каждые 4 часа.`
       : "Нет срезов";
 
     // 5 KPI 1-в-1
@@ -1540,5 +1705,35 @@
   };
 
   // Автостарт
-  sb.auth.getSession().then(({ data }) => initSession(data.session));
+  async function start() {
+    const { data, error } = await sb.auth.getSession();
+    if (!data.session && error) { waitForNet(); return; }
+    await initSession(data.session);
+  }
+  start();
+
+  // Вернулся на вкладку или появился интернет: сразу показать свежее
+  let refreshedAt = 0;
+  const refreshNow = () => {
+    if (!S.me || document.hidden || Date.now() - refreshedAt < 3000) return;
+    refreshedAt = Date.now();
+    loadAll(false, LIVE_TABLES); checkStats(); checkVersion();
+  };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) saveAllTexts(); else refreshNow(); });
+  window.addEventListener("online", refreshNow);
+  window.addEventListener("pagehide", saveAllTexts);
+
+  // Вышла новая версия доски: открытая страница обновляется сама, если человек ничего не пишет и не смотрит
+  const MY_V = +((document.querySelector('script[src*="app.js"]') || {}).src || "").replace(/^.*v=(\d+).*$/, "$1") || 0;
+  async function checkVersion() {
+    try {
+      const t = await (await fetch(`index.html?t=${Date.now()}`, { cache: "no-store" })).text();
+      const v = +((t.match(/app\.js\?v=(\d+)/) || [])[1] || 0), mark = `vk-shops-reload-${v}`;
+      const unsent = ["talk-input", "nc-title", "nc-script"].some(id => $(id) && $(id).value.trim());
+      if (!MY_V || v <= MY_V || busy() || unsent || sessionStorage.getItem(mark)) return;
+      sessionStorage.setItem(mark, "1");
+      location.reload();
+    } catch (e) { /* проверим в следующий раз */ }
+  }
+  setInterval(checkVersion, 10 * 60_000);
 })();
