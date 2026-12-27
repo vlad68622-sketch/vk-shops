@@ -943,6 +943,7 @@
             </div>
           ` : ""}
 
+          ${!video && photos.length > 1 ? `<div class="muted" style="margin-top:8px">Фото: ${photos.length}. Лента листается вбок, у каждого фото своя кнопка «Скачать».</div>` : ""}
           <div class="photos-row">
             ${photos.map((u, idx) => `
               <div class="photo-box">
@@ -962,7 +963,7 @@
 
           <div class="row-gap" style="margin-top:10px">
             <button class="btn btn-ghost btn-sm" data-k-copy="${esc(s.id)}">Скопировать текст</button>
-            <button class="btn btn-ghost btn-sm" data-k-dlall="${esc(s.id)}">${video ? "Скачать видео и текст" : "Скачать фото и текст"}</button>
+            <button class="btn btn-ghost btn-sm" data-k-dlall="${esc(s.id)}">${video ? "Скачать видео и текст" : "Скачать всё разом"}</button>
             ${canEdit() ? `<button class="btn btn-ghost btn-sm" data-k-save="${esc(s.id)}">Сохранить текст</button>` : ""}
           </div>
 
