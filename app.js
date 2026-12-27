@@ -410,7 +410,7 @@
 
   function renderHeader() {
     $("cnt-shops").textContent = S.shops.length;
-    if ($("cnt-kostya")) $("cnt-kostya").textContent = S.kshops.length;
+    if ($("cnt-kostya")) $("cnt-kostya").textContent = S.kshops.filter(s => kState(s) === "review").length || ""; // только те, что ждут проверки Кости
     $("cnt-clips").textContent = S.clips.length;
     $("cnt-products").textContent = S.products.length;
     $("cnt-talk").textContent = S.talk.length;
