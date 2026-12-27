@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ВК Шопсы — Доска и Статистика</title>
-  <link rel="stylesheet" href="./styles.css?v=8" />
+  <link rel="stylesheet" href="./styles.css?v=9" />
   <script src="./vendor/supabase-2.49.1.min.js"></script>
 </head>
 <body>
@@ -188,6 +188,8 @@
           <p class="ss-updated"><span class="dot-live"></span><span id="stats-updated">Загрузка…</span></p>
         </div>
 
+        <div class="mn" id="stats-money"></div>
+
         <div class="ss-kpis" id="stats-kpis"></div>
         <p class="muted" style="margin:-6px 0 0">Просмотры берутся прямо из ВК при каждом обновлении. Если вкладка ВК в Comet была закрыта, у шопса стоит прочерк.</p>
 
@@ -279,7 +281,7 @@
             <button class="chip" data-sort="day">За сутки</button>
             <button class="chip" data-sort="orders">Заказы</button>
             <button class="chip" data-sort="forecast">Прогноз ₽</button>
-            <button class="chip" data-sort="earned">Получено ₽</button>
+            <button class="chip" data-sort="earned">Заработано ₽</button>
             <button class="chip" data-sort="published">Дата выхода</button>
           </div>
 
@@ -295,7 +297,7 @@
                   <th class="r sortable" data-sort="day">За сутки</th>
                   <th class="r sortable" data-sort="orders">Заказы</th>
                   <th class="r sortable" data-sort="forecast">Прогноз, ₽</th>
-                  <th class="r sortable" data-sort="earned">Получено, ₽</th>
+                  <th class="r sortable" data-sort="earned">Заработано, ₽</th>
                 </tr>
               </thead>
               <tbody id="stats-tbody"></tbody>
@@ -388,6 +390,6 @@
     <img id="lightbox-img" src="" alt="" />
   </div>
 
-  <script src="./app.js?v=12"></script>
+  <script src="./app.js?v=13"></script>
 </body>
 </html>

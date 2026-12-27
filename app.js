@@ -1328,11 +1328,11 @@
 
   const SORT_LABELS = {
     clicks: "Клики", views: "Просмотры", day: "За сутки", orders: "Заказы",
-    forecast: "Прогноз ₽", earned: "Получено ₽", published: "Дата выхода", product: "Шопс",
+    forecast: "Прогноз ₽", earned: "Заработано ₽", published: "Дата выхода", product: "Шопс",
   };
   const TH_LABELS = {
     product: "Шопс", published: "Вышел", views: "Просмотры", clicks: "Клики",
-    day: "За сутки", orders: "Заказы", forecast: "Прогноз, ₽", earned: "Получено, ₽",
+    day: "За сутки", orders: "Заказы", forecast: "Прогноз, ₽", earned: "Заработано, ₽",
   };
 
   function setStatsSort(field) {
@@ -1380,6 +1380,37 @@
     return { last, dayAgo, list, map };
   }
 
+  // Блок «Деньги»: заработали + ещё ждём = всего. Выведено, к выплате и заморожено пишет tools/sb_money.mjs в board_meta «money».
+  const TAX = 0.08;
+  function renderMoney(forecast, earnedStats) {
+    const el = $("stats-money"); if (!el) return;
+    const m = S.meta?.money, rub = v => `${fmt(Math.round(v))} ₽`, net = v => v - Math.round(v * TAX);
+    const MON = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+    const msk = d => new Date(new Date(d).getTime() + 3 * 3600e3);
+    const out = (m?.out || []).slice().sort((a, b) => a.at < b.at ? 1 : -1);
+    const paid = Math.round(out.reduce((a, o) => a + o.sum, 0)), ready = Math.round(m?.ready || 0), frozen = Math.round(m?.frozen || 0);
+    const total = m ? paid + ready + frozen : Math.round(earnedStats); forecast = Math.round(forecast);
+    // налог с пришедшего за месяц платят до 25 числа следующего
+    const now = msk(Date.now()), due = {};
+    for (const o of out) { const d = msk(o.at), k = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 25); if (k + 864e5 > now.getTime()) due[k] = (due[k] || 0) + o.sum; }
+    const taxes = Object.keys(due).map(Number).sort((a, b) => a - b);
+    const row = (c, t, sub, v) => `<div class="mn-row"><span>${c ? `<i class="mn-dot ${c}"></i>` : ""}${t}${sub ? `<small>${sub}</small>` : ""}</span><b>${rub(v)}</b></div>`;
+    el.innerHTML = `
+      <div class="mn-card mn-main">
+        <span class="mn-label">Заработали</span><span class="mn-value">${rub(total)}</span><span class="mn-net">после налога ${rub(net(total))}</span>
+        ${m ? `<div class="mn-bar">${[["out", paid], ["ready", ready], ["frozen", frozen]].filter(x => x[1] > 0).map(x => `<i class="${x[0]}" style="flex:${x[1]}"></i>`).join("")}</div>
+        ${row("out", "Выведено", "уже на счёте Димы", paid)}${row("ready", "Готово к выплате", "придёт в ближайшую выплату", ready)}${row("frozen", "Заморожено", "14 дней ждём, не вернут ли товар", frozen)}` : ""}
+      </div>
+      <div class="mn-side">
+        <div class="mn-card mn-wait"><span class="mn-label">Ещё ждём по заказам</span><span class="mn-value">${rub(forecast)}</span><span class="mn-net">после налога ${rub(net(forecast))}</span><span class="mn-net">Заказали, но ещё не выкупили. Часть отменят.</span></div>
+        <div class="mn-card"><span class="mn-label">Всего, если выкупят всё</span><span class="mn-value">${rub(total + forecast)}</span><span class="mn-net">после налога ${rub(net(total) + net(forecast))}</span></div>
+      </div>
+      ${m ? `<div class="mn-side">
+        <div class="mn-card"><h4>Налог 8%</h4>${taxes.length ? taxes.map(k => row("", "Отложить с пришедших денег", `заплатить до 25 ${MON[new Date(k).getUTCMonth()]}`, due[k] * TAX)).join("") : `<span class="mn-net">Сейчас платить нечего</span>`}</div>
+        <div class="mn-card"><h4>История выплат</h4>${out.length ? out.map(o => { const d = msk(o.at); return row("", `${d.getUTCDate()} ${MON[d.getUTCMonth()]}${d.getUTCFullYear() !== now.getUTCFullYear() ? " " + d.getUTCFullYear() : ""}`, "", o.sum); }).join("") : `<span class="mn-net">Выплат пока не было</span>`}</div>
+      </div>` : ""}`;
+  }
+
   function renderStats() {
     const pub = S.statsShops.filter(r => r.status === "Опубликован" || r.status === "Завершён");
     const { last, dayAgo, list: growthList, map: growthMap } = computeDayGrowth();
@@ -1395,7 +1426,7 @@
     const bought = pub.reduce((a, r) => a + (Number(r.bought) || 0), 0);
     const forecast = pub.reduce((a, r) => a + (Number(r.forecast) || 0), 0);
     const earned = pub.reduce((a, r) => a + (Number(r.earned) || 0), 0);
-    const forecastNet = Math.round(forecast * 0.92);
+    renderMoney(forecast, earned);
     const withClicks = pub.filter(r => (Number(r.clicks) || 0) > 0).length;
 
     // Живая вводная строка как на прошлом дашборде
@@ -1424,11 +1455,6 @@
         <span class="ss-kpi-label">Заказы</span>
         <span class="ss-kpi-value">${fmt(orders)}</span>
         <span class="ss-kpi-sub">выкуплено ${fmt(bought)}</span>
-      </div>
-      <div class="ss-kpi">
-        <span class="ss-kpi-label">Прогноз дохода</span>
-        <span class="ss-kpi-value">${fmt(forecast)} ₽</span>
-        <span class="ss-kpi-sub">после налога ≈ ${fmt(forecastNet)} ₽ · получено ${fmt(earned)} ₽</span>
       </div>
       <div class="ss-kpi">
         <span class="ss-kpi-label">Шопсов в ленте</span>
