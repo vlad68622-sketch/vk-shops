@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ВК Шопсы — Доска и Статистика</title>
-  <link rel="stylesheet" href="./styles.css?v=7" />
+  <link rel="stylesheet" href="./styles.css?v=8" />
   <script src="./vendor/supabase-2.49.1.min.js"></script>
 </head>
 <body>
@@ -45,12 +45,12 @@
           </div>
         </div>
         <nav class="tabs" id="main-tabs">
-          <button class="tab active" data-tab="shops">Шопсы <span class="cnt" id="cnt-shops"></span></button>
-          <button class="tab" data-tab="kostya">Шопсы Кости <span class="cnt" id="cnt-kostya"></span></button>
-          <button class="tab" data-tab="clips">Ролики <span class="cnt" id="cnt-clips"></span></button>
+          <button class="tab active" data-tab="vlad">Влад</button>
+          <button class="tab" data-tab="kostya">Костя <span class="cnt" id="cnt-kostya"></span></button>
           <button class="tab" data-tab="products">Товары на выбор <span class="cnt" id="cnt-products"></span></button>
           <button class="tab" data-tab="talk">Темы и чат <span class="cnt" id="cnt-talk"></span></button>
           <button class="tab" data-tab="stats">Статистика шопсов</button>
+          <button class="tab" data-tab="analytics">Аналитика</button>
           <button class="tab" data-tab="access" id="tab-access-btn" hidden>Доступ и клики</button>
         </nav>
       </div>
@@ -60,6 +60,10 @@
       <div id="toast" class="toast" hidden></div>
 
       <!-- 1. ШОПСЫ -->
+      <div id="vlad-switch" class="chips vlad-switch">
+        <button class="chip active" data-v="shops">Посты <span id="cnt-shops"></span></button>
+        <button class="chip" data-v="clips">Ролики <span id="cnt-clips"></span></button>
+      </div>
       <section id="sec-shops" class="tab-sec">
         <div class="sec-bar">
           <div class="chips" id="shop-filters">
@@ -321,6 +325,16 @@
       </section>
 
       <!-- 6. ДОСТУП И КЛИКИ (только Админ) -->
+      <!-- АНАЛИТИКА: шаблоны, сообщества, темы -->
+      <section id="sec-analytics" class="tab-sec" hidden>
+        <div class="chips" id="an-switch">
+          <button class="chip active" data-a="tpl">Шаблоны роликов</button>
+          <button class="chip" data-a="groups">Сообщества</button>
+          <button class="chip" data-a="themes">Темы и итоги</button>
+        </div>
+        <div id="an-body" class="cards-col"></div>
+      </section>
+
       <section id="sec-access" class="tab-sec" hidden>
         <div class="grid-2">
           <div class="card">
@@ -374,6 +388,6 @@
     <img id="lightbox-img" src="" alt="" />
   </div>
 
-  <script src="./app.js?v=11"></script>
+  <script src="./app.js?v=12"></script>
 </body>
 </html>

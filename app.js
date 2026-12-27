@@ -156,7 +156,7 @@
     "data-shop-text": { table: "board_shops", col: "text", list: () => S.shops },
     "data-clip-script": { table: "board_clips", col: "script", list: () => S.clips },
   };
-  const DRAFT_ATTRS = [...Object.keys(TEXT_FIELDS), "data-k-note-in", "data-note-in", "data-cnote-in", "data-prod-cm"];
+  const DRAFT_ATTRS = ["data-tpl-in", ...Object.keys(TEXT_FIELDS), "data-k-note-in", "data-note-in", "data-cnote-in", "data-prod-cm"];
   const DRAFT_SEL = DRAFT_ATTRS.map(a => `[${a}]`).join(",");
   const DRAFT_STORE = "vk-shops-drafts";
   const lf = v => String(v ?? "").replace(/\r\n?/g, "\n");
@@ -428,11 +428,20 @@
   $("main-tabs").onclick = e => {
     const btn = e.target.closest(".tab");
     if (!btn) return;
-    S.tab = btn.dataset.tab;
     document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b === btn));
-    document.querySelectorAll(".tab-sec").forEach(sec => { sec.hidden = sec.id !== `sec-${S.tab}`; });
-    renderCurrentTab();
+    openTab(btn.dataset.tab === "vlad" ? S.vlad || "shops" : btn.dataset.tab);
   };
+  // «Влад» собирает посты и ролики: внутри те же разделы, сверху переключатель
+  function openTab(tab) {
+    S.tab = tab;
+    const vlad = tab === "shops" || tab === "clips";
+    if (vlad) S.vlad = tab;
+    $("vlad-switch").hidden = !vlad;
+    $("vlad-switch").querySelectorAll(".chip").forEach(b => b.classList.toggle("active", b.dataset.v === tab));
+    document.querySelectorAll(".tab-sec").forEach(sec => { sec.hidden = sec.id !== `sec-${tab}`; });
+    renderCurrentTab();
+  }
+  $("vlad-switch").onclick = e => { const b = e.target.closest(".chip"); if (b) openTab(b.dataset.v); };
 
   function renderCurrentTab() { keepDrafts(renderTab); }
   function renderTab() {
@@ -442,6 +451,7 @@
     else if (S.tab === "products") renderProducts();
     else if (S.tab === "talk") renderTalk();
     else if (S.tab === "stats") renderStats();
+    else if (S.tab === "analytics") renderAnalytics();
     else if (S.tab === "access") renderAccess();
   }
 
@@ -464,6 +474,104 @@
     if (error) throw error;
     toast("Пожелание сохранено");
   }
+
+  // ==================== АНАЛИТИКА ====================
+  const MEDIA = "https://gfjxxuerehshiunveqnx.supabase.co/storage/v1/object/public/board-media/";
+  const TEMPLATES = [
+    ["eat", "Сколько нужно съесть", "Эталон: мандарины. Сколько еды надо на дневную норму витамина, сколько выйдет за месяц, потом баночка и цена за день.", [["Мандарины", "kostya/k10_v2.mp4"]]],
+    ["reviews", "Видеоотзывы", "Кадры покупателей, голос и крупные подписи. Хорошо для щёток, лопат и всего, что видно в деле.", [["Насос против колеса", "clips_2612/c104.mp4"], ["Калитку рано красить", "clips_rev2512/c69_v2.mp4"]]],
+    ["info", "Инфографика", "Крупные цифры и неожиданное сравнение, которое двигается на экране.", [["Сугроб весит как корова", "clips_inf2612/c82_v1.mp4"], ["Стекло пятнадцать часов", "clips_inf2612/c83_v1.mp4"]]],
+    ["stock", "Здоровье со стоков", "Красивые готовые кадры, один факт про здоровье и графика поверх.", [["25 граммов металла", "clips_stock2412/c62_v1.mp4"], ["Солнца меньше суток", "clips_stock2412/c61_v1.mp4"]]],
+    ["cartoon", "Мультик", "Нарисованная история, товар появляется в развязке.", [["Подошва в сугробе", "clips_zima2512/c64_v1.mp4"], ["Кто украл Мону Лизу", "templates/mona.mp4"]]],
+    ["poster", "Живой плакат", "Вырезанные фото и крупные слова ровно за голосом.", [["Продал башню", "templates/bashnya.mp4"]]],
+    ["hero", "Ролик с персонажем", "Один герой на всю серию, например баба Нюра.", [["Баба Нюра и ледоступы", "clips_nyura/c37_v1.mp4"]]],
+    ["three", "Три способа", "Два способа с ошибкой, третий правильный.", [["Пыль в решётках", "board/116777966d8691f7addb9f4d21d4f248.mp4"]]],
+  ];
+  // Порядок важен: первое совпадение и есть тема
+  const THEMES = [
+    ["Питомцы", /кош|кота(?![а-яё])|собак|питомц|для лап|мататаби/i],
+    ["Авто", /авто|машин(?!ы? для стир)|дворник|стекл[оа]? (?:и|автом)|стекол|стёкол|лобов|бескамерн|руль|антидождь|размораживатель|аккумулятора|буксиров|аварийн|жидкий ключ|стеклоомыв|ржавчин|ELM327|DETAIL|термоодеяло|багажн|удаление саморез|телефона в/i],
+    ["Здоровье", /витамин|магни(?:й|ев)|омега|коллаген|глюкозамин|пластырь|спасатель|венотоник|мака перу|таблетниц|похмель|грелк[аи]|бишофит|маска для сна/i],
+    ["Красота и уход", /крем|патчи|скраб|шампунь|духи|маск|волос|бальзам|дезодорант|алунит|косметик|зубная паста|lifting|локон|сорочка|украшен/i],
+    ["Праздник и подарки", /новогод|новый год|подар|гирлянд|елка|ёлк|елочн|свеча|копилк|открыт|костюм|плакат|табличк|love is|прикол|ручка-шпион|очки с носом|игра|карта желаний|антистресс|ночник|книжка|шоколадн|праздничный/i],
+    ["Обувь и одежда", /обув|ледоступ|носки|одежд|задник|моли|кожа/i],
+    ["Дом и кухня", /./],
+  ];
+  const themeOf = p => {
+    // «очиститель стиральных машин» и «силиконовая смазка» не авто, если нет слова «авто»
+    if (/стиральн/i.test(p)) return "Дом и кухня";
+    if (/магнит/i.test(p) && !/авто|стекл|телефон/i.test(p)) return "Дом и кухня";
+    return THEMES.find(([, re]) => re.test(p))[0];
+  };
+  const tplNotes = k => S.notes.filter(n => n.shop_id === `tpl:${k}`).sort((a, b) => String(a.created_at || a.id).localeCompare(String(b.created_at || b.id)));
+
+  function anTemplates() {
+    return TEMPLATES.map(([k, name, about, vids]) => `
+      <article class="card">
+        <h3 class="an-h">${esc(name)}</h3>
+        <p class="muted an-p">${esc(about)}</p>
+        <div class="an-vids">${vids.map(([t, src]) => `<figure><video src="${MEDIA + src}#t=0.1" controls playsinline preload="metadata"></video><figcaption class="muted">${esc(t)}</figcaption></figure>`).join("")}</div>
+        ${tplNotes(k).map(n => `<div class="an-note${n.done ? " done" : ""}"><b>${esc(n.by_name || "")}</b> ${esc(n.body)}${n.done ? ` <span class="muted">учтено</span>` : ""}</div>`).join("")}
+        ${canEdit() ? `<label class="field"><span>Пожелания и замечания к этому шаблону</span><textarea rows="2" data-tpl-in="${k}" placeholder="Например: первая фраза длинная, цифру крупнее"></textarea></label>
+        <button class="btn btn-primary btn-sm" data-tpl-send="${k}">Отправить</button>` : ""}
+      </article>`).join("");
+  }
+
+  function anGroups() {
+    const g = S.meta.groups;
+    if (!g || !g.list) return `<div class="card muted">Список сообществ ещё не загружен.</div>`;
+    const themes = [...new Set(g.list.map(x => x.theme))];
+    const total = g.list.reduce((a, x) => a + (x.members || 0), 0);
+    return `<div class="muted">${g.list.length} сообществ, вместе ${fmt(total)} подписчиков. Данные ВК: ${esc(fmtDtShort(g.at))}</div>` + themes.map(t => {
+      const list = g.list.filter(x => x.theme === t).sort((a, b) => (b.members || 0) - (a.members || 0));
+      return `<section class="card"><div class="row-between"><h3 class="an-h">${esc(t)}</h3><span class="muted">${fmt(list.reduce((a, x) => a + (x.members || 0), 0))} подписчиков</span></div>
+        ${list.map(x => `<a class="an-group" href="${esc(x.url)}" target="_blank" rel="noopener">
+          ${x.photo ? `<img src="${esc(x.photo)}" alt="" loading="lazy" />` : ""}
+          <span class="an-gname"><b>${esc(x.name)}</b><span class="muted">${esc(x.owner)} · за неделю записей: ${x.week ?? 0}, просмотров: ${fmt(x.week_views || 0)} · в отложке: ${x.postponed ?? 0}</span></span>
+          <span class="an-num"><b>${x.members == null ? "?" : fmt(x.members)}</b><span class="muted">подписчиков</span></span></a>`).join("")}</section>`;
+    }).join("");
+  }
+
+  function anThemes() {
+    const pub = S.statsShops.filter(r => r.status === "Опубликован" || r.status === "Завершён");
+    if (!pub.length) return `<div class="card muted">Статистика ещё не загружена.</div>`;
+    const n = v => Number(v) || 0;
+    const sum = list => ({ n: list.length, views: list.reduce((a, r) => a + n(r.views), 0), clicks: list.reduce((a, r) => a + n(r.clicks), 0), orders: list.reduce((a, r) => a + n(r.orders), 0), money: list.reduce((a, r) => a + n(r.forecast) + n(r.earned), 0) });
+    const rows = key => { const m = new Map(); pub.forEach(r => { const k = key(r); m.set(k, [...(m.get(k) || []), r]); }); return [...m].map(([k, list]) => ({ k, list, ...sum(list) })).sort((a, b) => b.money - a.money); };
+    const block = (title, data, open) => {
+      const max = Math.max(...data.map(x => x.money), 1);
+      return `<section class="card"><h3 class="an-h">${title}</h3>${data.map(x => {
+        const top = x.list.slice().sort((a, b) => n(b.forecast) + n(b.earned) - n(a.forecast) - n(a.earned) || n(b.clicks) - n(a.clicks));
+        return `<details class="an-theme" data-k="${esc(title + x.k)}"${S.anOpen.has(title + x.k) ? " open" : ""}><summary>
+          <span class="an-line"><b>${esc(x.k)}</b><b>${fmt(Math.round(x.money))} ₽</b></span>
+          <span class="an-bar"><i style="width:${Math.max(x.money / max * 100, .5)}%"></i></span>
+          <span class="muted">шопсов ${x.n} · просмотров ${fmt(x.views)} · кликов ${fmt(x.clicks)} · заказов ${fmt(x.orders)} · в среднем ${fmt(Math.round(x.money / x.n))} ₽ на шопс</span></summary>
+          <div class="an-list">${top.map(r => `<div><span>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.product)}</a>` : esc(r.product)} <span class="muted">${esc(r.group_name)}, ${esc((r.format || "").toLowerCase())}</span></span><span class="muted">${fmt(n(r.clicks))} кл · ${n(r.orders)} зак · ${fmt(Math.round(n(r.forecast) + n(r.earned)))} ₽</span></div>`).join("")}</div>
+        </details>`; }).join("")}</section>`;
+    };
+    return `<div class="muted">Все вышедшие шопсы Влада за всё время. Рубли: прогноз вместе с уже полученным. Нажми на строку, откроется список шопсов. Шопсы Кости выходят в его кабинете, их цифр здесь нет.</div>`
+      + block("По темам", rows(r => themeOf(r.product || ""))) + block("По сообществам", rows(r => r.group_name === "Кухня" ? "Дима и машина (бывшая Кухня)" : r.group_name || "?")) + block("Посты и ролики", rows(r => r.format === "Клип" ? "Ролики" : "Посты"));
+  }
+
+  S.an = "tpl"; S.anOpen = new Set();
+  function renderAnalytics() {
+    $("an-body").innerHTML = S.an === "groups" ? anGroups() : S.an === "themes" ? anThemes() : anTemplates();
+  }
+  $("an-switch").onclick = e => {
+    const b = e.target.closest(".chip"); if (!b) return;
+    S.an = b.dataset.a;
+    $("an-switch").querySelectorAll(".chip").forEach(x => x.classList.toggle("active", x === b));
+    renderCurrentTab();
+  };
+  $("an-body").addEventListener("toggle", e => { const k = e.target.dataset?.k; if (k) S.anOpen[e.target.open ? "add" : "delete"](k); }, true);
+  $("an-body").onclick = async e => {
+    const b = e.target.closest("[data-tpl-send]"); if (!b) return;
+    const k = b.dataset.tplSend, inp = document.querySelector(`[data-tpl-in="${k}"]`), body = inp.value.trim();
+    if (!body) return;
+    b.disabled = true;
+    try { await addNote(`tpl:${k}`, TEMPLATES.find(t => t[0] === k)[1], body); inp.value = ""; dropDraft(inp); } catch (err) { toast("Не отправилось: " + err.message); }
+    b.disabled = false;
+  };
 
   // ==================== 1. ШОПСЫ ====================
   const SHOP_ST = { review: ["На проверке", "pill-mute"], changes: ["Правки у агента…", "pill-warn"], approved: ["В работе · подаю в AdBlogger…", "pill-ok"], submitted: ["Подано в AdBlogger", "pill-ok"] };
