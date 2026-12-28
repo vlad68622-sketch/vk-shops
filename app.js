@@ -1368,6 +1368,7 @@
   const W_DAY = ["день", "дня", "дней"];
   const W_VIEW = ["просмотр", "просмотра", "просмотров"];
   const fmtDayShort = iso => iso ? new Date(iso).toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "short" }) : "—";
+  const fmtWhenNha = iso => iso ? new Date(iso).toLocaleString("ru-RU", { timeZone: "Asia/Ho_Chi_Minh", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
   const fmtWhenShort = iso => iso ? new Date(iso).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
   const signed = v => (v > 0 ? "+" : "") + fmt(v);
 
@@ -1533,7 +1534,7 @@
         ? `Быстрее всех растёт <b>${esc(topGrow.product)}</b> (${esc(topGrow.group)}): <b class="ss-up">${esc(signed(topGrow.d))}</b>.`
         : `Новых кликов за это время нет.`);
     $("stats-updated").textContent = last
-      ? `Обновлено ${fmtWhenShort(last.at)} МСК. Цифры обновляются сами каждые 4 часа.`
+      ? `Обновлено ${fmtWhenNha(last.at)} по Нячангу. Цифры обновляются сами каждые 4 часа.`
       : "Нет срезов";
 
     // 5 KPI 1-в-1
@@ -1760,7 +1761,7 @@
       hov.setAttribute("cx", x(idx).toFixed(1));
       hov.setAttribute("cy", y(vals[idx]).toFixed(1));
       hov.setAttribute("opacity", "1");
-      tip.innerHTML = `<b>${fmtWhenShort(p.at)} МСК</b><br>${fmt(p.total_clicks)} кл. · ${fmt(p.total_orders)} зак. · ${fmt(p.total_views)} просм.`;
+      tip.innerHTML = `<b>${fmtWhenNha(p.at)} по Нячангу</b><br>${fmt(p.total_clicks)} кл. · ${fmt(p.total_orders)} зак. · ${fmt(p.total_views)} просм.`;
       tip.hidden = false;
       tip.style.left = Math.max(0, Math.min(ev.clientX - b.left - tip.offsetWidth / 2, b.width - tip.offsetWidth)) + "px";
       tip.style.top = "8px";
