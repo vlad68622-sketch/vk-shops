@@ -1534,7 +1534,7 @@
         ? `Быстрее всех растёт <b>${esc(topGrow.product)}</b> (${esc(topGrow.group)}): <b class="ss-up">${esc(signed(topGrow.d))}</b>.`
         : `Новых кликов за это время нет.`);
     $("stats-updated").textContent = last
-      ? `Обновлено ${fmtWhenNha(last.at)} по Нячангу. Цифры обновляются сами каждые 4 часа.`
+      ? `Обновлено ${fmtWhenNha(last.at)} по Нячангу. Цифры обновляются сами каждые 3 часа, с 6:00 до 21:00.`
       : "Нет срезов";
 
     // 5 KPI 1-в-1
